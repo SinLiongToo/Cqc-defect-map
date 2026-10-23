@@ -5,8 +5,8 @@
   // Bumped by hand on each ship (see the "ship" skill) -- there's no build
   // step to derive this from automatically, so it's the one thing that has
   // to be remembered and edited alongside a release rather than computed.
-  const APP_VERSION = 'v1.4.0';
-  const APP_UPDATED = '2026-10-23 13:36 (UTC+8)';
+  const APP_VERSION = 'v1.5.0';
+  const APP_UPDATED = '2026-10-23 13:58 (UTC+8)';
   const WAFER_DIAMETER_MM = { 8: 200, 12: 300 };
   const NOTCH_ANGLE_DEG = { down: 0, right: 90, up: 180, left: 270 };
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -55,6 +55,10 @@
     // has no way to target one specific defect) still selects that whole
     // die's defects as a block, by adding all of their recIds at once.
     selectedDefects: new Set(), // Set of recId numbers
+    // True while the selection is just the busiest-die highlight made on file
+    // load -- the Pareto/Trend charts ignore that one (it would otherwise open
+    // them scoped to a single die) and only follow a selection the user made.
+    selectionAuto: false,
     rawBytes: null,         // Uint8Array of the last-loaded text file, kept for re-decoding on encoding change
     workbook: null,         // SheetJS workbook, kept for re-parsing on sheet change (xlsx/xls only)
     // Maps the fixed record fields back to the original CSV/XLSX header they
@@ -81,6 +85,23 @@
       if (rec) keys.add(dieKey(rec.dieX, rec.dieY));
     }
     return keys;
+  }
+
+  // Records the Pareto/Trend charts summarize: the user's current selection
+  // when there is one, otherwise every loaded record.
+  function chartsFollowSelection() {
+    return state.selectedDefects.size > 0 && !state.selectionAuto;
+  }
+  // The on-load busiest-die highlight is a placeholder, not something the
+  // user picked -- the first Ctrl/Shift add-to-selection replaces it instead
+  // of silently carrying those unrelated defects along.
+  function dropAutoSelection() {
+    if (state.selectionAuto) { state.selectedDefects = new Set(); state.selectionAuto = false; }
+  }
+  function getChartRecords() {
+    return chartsFollowSelection()
+      ? state.records.filter((r) => state.selectedDefects.has(r.recId))
+      : state.records;
   }
 
   /* ===================== DOM refs ===================== */
@@ -171,6 +192,8 @@
   const trendSvg = el('trendSvg');
   const trendEmptyState = el('trendEmptyState');
   const trendExcludedNote = el('trendExcludedNote');
+  const paretoScopeNote = el('paretoScopeNote');
+  const trendScopeNote = el('trendScopeNote');
   const trendSvgWrap = el('trendSvgWrap');
   const trendFullViewBtn = el('trendFullViewBtn');
   const appVersionInfo = el('appVersionInfo');
@@ -321,8 +344,8 @@
   }
   waferFullViewBtn.addEventListener('click', () => openFullView(waferCard, [waferStage], 'Wafer Map — Full View'));
   fullViewBtn.addEventListener('click', () => openFullView(dieCard, [dieToolbar, dieStage], 'Die Defect Map — Full View'));
-  paretoFullViewBtn.addEventListener('click', () => openFullView(paretoCard, [paretoStage], 'Pareto Chart — Full View'));
-  trendFullViewBtn.addEventListener('click', () => openFullView(trendCard, [trendSvgWrap, trendExcludedNote], 'Trend Chart — Full View'));
+  paretoFullViewBtn.addEventListener('click', () => openFullView(paretoCard, [paretoScopeNote, paretoStage], 'Pareto Chart — Full View'));
+  trendFullViewBtn.addEventListener('click', () => openFullView(trendCard, [trendScopeNote, trendSvgWrap, trendExcludedNote], 'Trend Chart — Full View'));
   closeFullView.addEventListener('click', exitFullView);
   fullViewModal.addEventListener('click', (e) => { if (e.target === fullViewModal) exitFullView(); });
 
@@ -637,7 +660,7 @@
     render();
     if (busiestKey) {
       const [bx, by] = busiestKey.split(',').map(Number);
-      selectDie(bx, by);
+      selectDie(bx, by, { auto: true });
     }
   }
 
@@ -1171,12 +1194,10 @@
   // Wafer map plain click: select this die's entire set of defects (replacing
   // any existing selection) -- the wafer map has no way to target one
   // specific defect, only a die as a whole.
-  function selectDie(x, y) {
+  function selectDie(x, y, { auto = false } = {}) {
     const defects = state.defectsByDie.get(dieKey(x, y)) || [];
     state.selectedDefects = new Set(defects.map((r) => r.recId));
-    updateDieCardTitle();
-    renderDieDetail();
-    renderWafer(); // refresh selection outline
+    refreshSelectionViews({ auto });
     // Don't scroll the (now mostly empty) card into view while its contents
     // are reparented into the full-view modal.
     if (fullViewModal.hidden) dieCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1185,15 +1206,14 @@
   // Wafer map Ctrl/Cmd/Shift-click: add or remove this die's whole set of
   // defects from the current selection, for inspecting several dies together.
   function toggleDieSelection(x, y) {
+    dropAutoSelection();
     const defects = state.defectsByDie.get(dieKey(x, y)) || [];
     const allSelected = defects.length > 0 && defects.every((r) => state.selectedDefects.has(r.recId));
     for (const rec of defects) {
       if (allSelected) state.selectedDefects.delete(rec.recId);
       else state.selectedDefects.add(rec.recId);
     }
-    updateDieCardTitle();
-    renderDieDetail();
-    renderWafer();
+    refreshSelectionViews();
   }
 
   // Die defect map plain click on a dot: select just that ONE defect
@@ -1201,27 +1221,33 @@
   // dots ARE precise enough to target a single defect.
   function selectDefect(recId) {
     state.selectedDefects = new Set([recId]);
-    updateDieCardTitle();
-    renderDieDetail();
-    renderWafer();
+    refreshSelectionViews();
   }
 
   // Die defect map Ctrl/Cmd/Shift-click on a dot: add or remove just that one
   // defect from the current selection.
   function toggleDefectSelection(recId) {
+    dropAutoSelection();
     if (state.selectedDefects.has(recId)) state.selectedDefects.delete(recId);
     else state.selectedDefects.add(recId);
+    refreshSelectionViews();
+  }
+
+  // Every selection change funnels through here so all four views -- wafer
+  // outline, die defect map, and the Pareto/Trend charts -- stay in sync.
+  function refreshSelectionViews({ auto = false } = {}) {
+    state.selectionAuto = auto;
     updateDieCardTitle();
     renderDieDetail();
     renderWafer();
+    renderPareto();
+    renderTrend();
   }
 
   function clearSelection() {
     if (state.selectedDefects.size === 0) return;
     state.selectedDefects = new Set();
-    updateDieCardTitle();
-    renderDieDetail();
-    renderWafer();
+    refreshSelectionViews();
   }
 
   // Rubber-band multi-select, usable on both the wafer map (over .die-rect,
@@ -1273,7 +1299,9 @@
         const right = Math.max(d.startX, e.clientX);
         const top = Math.min(d.startY, e.clientY);
         const bottom = Math.max(d.startY, e.clientY);
-        let changed = false;
+        const hadAuto = state.selectionAuto;
+        dropAutoSelection();
+        let changed = hadAuto;
         document.querySelectorAll(itemSelector).forEach((el) => {
           const r = el.getBoundingClientRect();
           const intersects = r.left < right && r.right > left && r.top < bottom && r.bottom > top;
@@ -1283,7 +1311,7 @@
             }
           }
         });
-        if (changed) { updateDieCardTitle(); renderDieDetail(); renderWafer(); }
+        if (changed) refreshSelectionViews();
       } else if (!d.modifier && !d.moved && !d.startedOnItem) {
         // Background click with no drag and no modifier -- clear the selection.
         // (A same-spot click that started on an item is left entirely to that
@@ -1555,6 +1583,7 @@
 
   closeDieCard.addEventListener('click', () => {
     state.selectedDefects = new Set();
+    state.selectionAuto = false;
     dieCardTitle.textContent = 'All dies';
     if (state.records.length) {
       renderDieDetail();
@@ -1565,6 +1594,8 @@
       dieEmptyState.hidden = false;
     }
     renderWafer();
+    renderPareto();
+    renderTrend();
   });
 
   /* ===================== Data-driven die size suggestion ===================== */
@@ -1661,11 +1692,11 @@
 
   // Counts how often each value of the selected column occurs, sorted most-
   // to-least common, with a running cumulative percentage -- the two things
-  // a Pareto chart needs. Independent of any die/defect selection on the two
-  // maps: it always summarizes every loaded record, since narrowing it to
-  // "just what's currently selected" would make it answer a different
-  // question (this selection's makeup) than a Pareto chart is for (what
-  // dominates across the whole dataset).
+  // a Pareto chart needs. Follows the maps' selection (see getChartRecords)
+  // so a cluster boxed on the die defect map can be broken down by class,
+  // lot, tool, etc.; with nothing selected it covers every loaded record.
+  // Group-by colors are still ranked over the whole dataset, so a group
+  // value keeps the same color whether or not a selection is active.
   //
   // When a "Group by" column is set, each entry also gets a `segments` array
   // (label/count/color, ordered by the fixed global color rank, "Other"
@@ -1674,9 +1705,10 @@
   function computeParetoData() {
     const hasGroup = !!state.paretoGroupColumn;
     const groupRanks = hasGroup ? computeGroupColorRanks() : null;
+    const records = getChartRecords();
     const counts = new Map();
     const groupBreakdown = new Map(); // mainLabel -> Map(groupLabel -> count)
-    for (const rec of state.records) {
+    for (const rec of records) {
       const raw = getColumnValue(rec, state.paretoColumn);
       const label = (raw === null || raw === undefined || String(raw).trim() === '') ? '(blank)' : String(raw);
       counts.set(label, (counts.get(label) || 0) + 1);
@@ -1708,7 +1740,7 @@
       }
       entries = top;
     }
-    const total = state.records.length;
+    const total = records.length;
     let running = 0;
     const legendUsed = new Map(); // label -> color, insertion order
     let othersUsedInLegend = false;
@@ -1745,8 +1777,20 @@
     return { data, legend };
   }
 
+  // "Showing N selected of M" note above a chart, with a Show all button
+  // (clears the selection), so it's never ambiguous what a chart covers.
+  function updateScopeNote(noteEl) {
+    if (!chartsFollowSelection()) { noteEl.hidden = true; return; }
+    const n = state.selectedDefects.size;
+    noteEl.innerHTML = `Showing <strong>${n.toLocaleString()}</strong> selected defect${n === 1 ? '' : 's'} of ${state.records.length.toLocaleString()} `
+      + '<button type="button" class="text-btn scope-show-all">Show all</button>';
+    noteEl.querySelector('.scope-show-all').addEventListener('click', clearSelection);
+    noteEl.hidden = false;
+  }
+
   function renderPareto() {
     paretoSvg.innerHTML = '';
+    updateScopeNote(paretoScopeNote);
     if (!state.records.length || !state.paretoColumn) {
       paretoEmptyState.hidden = false;
       paretoList.innerHTML = '';
@@ -1995,7 +2039,7 @@
   function computeTrendData() {
     const groups = new Map(); // label -> { count, sortKey }
     let excluded = 0;
-    for (const rec of state.records) {
+    for (const rec of getChartRecords()) {
       const raw = getColumnValue(rec, state.trendColumn);
       if (raw === null || raw === undefined || String(raw).trim() === '') { excluded++; continue; }
       const parsed = parseTrendValue(raw);
@@ -2012,6 +2056,7 @@
 
   function renderTrend() {
     trendSvg.innerHTML = '';
+    updateScopeNote(trendScopeNote);
     trendExcludedNote.hidden = true;
     if (!state.records.length || !state.trendColumn) {
       trendEmptyState.textContent = state.records.length && !state.trendColumns.length

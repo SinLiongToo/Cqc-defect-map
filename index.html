@@ -162,7 +162,7 @@
       <section class="stage-card" id="waferCard">
         <div class="stage-header">
           <h2>Wafer Map</h2>
-          <span class="muted small">Hover a die for its coordinate · click a die to highlight its defects below, click empty space to clear · Ctrl/Shift-click (or Ctrl/Shift-drag a box) to select multiple dies</span>
+          <span class="muted small">Hover a die for its coordinate · click a die to highlight its defects below, click empty space to clear · Ctrl/Shift-click (or Ctrl/Shift-drag a box) to select multiple dies · the selection also filters the Pareto &amp; Trend charts below</span>
           <button type="button" class="icon-btn small-icon-btn" id="waferFullViewBtn" title="Full view" aria-label="Open wafer map in full view">
             <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm16 0h-2v4h-4v2h6v-6Z"/></svg>
           </button>
@@ -182,7 +182,7 @@
           </button>
           <button class="text-btn" id="closeDieCard">Clear selection</button>
         </div>
-        <p class="muted small stage-hint">Click a dot to highlight its die, click empty space to clear · Ctrl/Shift-click (or -drag a box) to select multiple</p>
+        <p class="muted small stage-hint">Click a dot to highlight its die, click empty space to clear · Ctrl/Shift-click (or -drag a box) to select multiple · the selection also filters the Pareto &amp; Trend charts below</p>
         <!-- Reparented together with .die-stage into the full-view modal, so
              these controls stay reachable there instead of being stranded
              behind the modal overlay in the original card. -->
@@ -243,7 +243,9 @@
             <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm16 0h-2v4h-4v2h6v-6Z"/></svg>
           </button>
         </div>
-        <p class="muted small stage-hint">Counts how often each value of the chosen column occurs across every loaded defect, sorted most to least common, with a cumulative-percentage line marking the classic 80% cutoff. Optionally split each bar by a second column's values with <strong>Group by</strong>.</p>
+        <p class="muted small stage-hint">Counts how often each value of the chosen column occurs across every loaded defect (or just the selected ones), sorted most to least common, with a cumulative-percentage line marking the classic 80% cutoff. Optionally split each bar by a second column's values with <strong>Group by</strong>.</p>
+        <p class="small selection-tip"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 8a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1Zm0-4a1.25 1.25 0 1 0 0 2.5A1.25 1.25 0 0 0 12 6Z"/></svg><span><strong>Tip:</strong> this chart follows the map selection — Ctrl/Shift-drag a box around a cluster on the Die Defect Map (or select dies on the Wafer Map) to break down just those defects. Click <strong>Show all</strong> or empty space on a map to go back to every defect.</span></p>
+        <p class="muted small scope-note" id="paretoScopeNote" hidden></p>
         <div class="pareto-stage" id="paretoStage">
           <div class="pareto-svg-wrap">
             <div class="pareto-legend" id="paretoLegend" hidden></div>
@@ -269,6 +271,8 @@
           </button>
         </div>
         <p class="muted small stage-hint">Defect row count per date, using any loaded column whose name contains "date" — sorted chronologically, only showing dates that actually appear in the file (gaps aren't filled in as zero).</p>
+        <p class="small selection-tip"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 8a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1Zm0-4a1.25 1.25 0 1 0 0 2.5A1.25 1.25 0 0 0 12 6Z"/></svg><span><strong>Tip:</strong> this chart follows the map selection — Ctrl/Shift-drag a box around a cluster on the Die Defect Map (or select dies on the Wafer Map) to trend just those defects. Click <strong>Show all</strong> or empty space on a map to go back to every defect.</span></p>
+        <p class="muted small scope-note" id="trendScopeNote" hidden></p>
         <div class="trend-svg-wrap" id="trendSvgWrap">
           <svg id="trendSvg" viewBox="0 0 640 380" role="img" aria-label="Trend chart"></svg>
           <p class="empty-state" id="trendEmptyState">Upload a CSV with a date-like column to see a defect-count trend.</p>
@@ -307,8 +311,8 @@
           <li>Use <strong>Wafer Center</strong> and <strong>GDS Origin Offset</strong> (with their auto-calibrate icons) if the map doesn't line up with your data.</li>
           <li>Every plot (wafer map, die defect map, Pareto chart, Trend chart) has a full-view icon in its header to inspect it at a larger size in a modal.</li>
           <li>The <strong>Column</strong>, <strong>Group by</strong>, and <strong>Date column</strong> pickers are type-to-search — click one and start typing to filter instead of scrolling through every column in a wide file; arrow keys + Enter to confirm, Escape to cancel.</li>
-          <li>The <strong>Pareto Chart</strong> below the two maps counts how often each value of any column occurs (pick it from the <strong>Column</strong> dropdown) — sorted most to least common, with a cumulative-% line and an 80% "vital few" cutoff. It always covers every loaded defect, independent of whatever's selected above. Optionally pick a second column with <strong>Group by</strong> to split each bar into a color-coded breakdown (up to 8 named values plus a shared "Other"); a legend and the per-bar list both spell out the exact numbers, so color is never the only way to read it.</li>
-          <li>The <strong>Trend Chart</strong> beside it counts defect rows per date, for any column whose name contains "date" — pick it from the <strong>Date column</strong> dropdown. A bare 4-digit value is read as a <code>YYWW</code> work-week code (e.g. <code>2405</code> = 2024, week 5); anything else is parsed as a normal date and collapsed to its calendar day. Only dates/weeks that actually appear in the file are plotted (gaps aren't filled in as zero); rows with a blank or unparseable value are excluded and noted below the chart.</li>
+          <li>The <strong>Pareto Chart</strong> below the two maps counts how often each value of any column occurs (pick it from the <strong>Column</strong> dropdown) — sorted most to least common, with a cumulative-% line and an 80% "vital few" cutoff. It follows the selection on the two maps: Ctrl/Shift-drag a box around a cluster on the die defect map (or select dies on the wafer map) and the Pareto shows just those defects, with a "Showing N selected defects of M" line and a <strong>Show all</strong> button above it. With nothing selected it covers every loaded defect (the die auto-highlighted when a file loads doesn't count). Optionally pick a second column with <strong>Group by</strong> to split each bar into a color-coded breakdown (up to 8 named values plus a shared "Other"); a legend and the per-bar list both spell out the exact numbers, so color is never the only way to read it.</li>
+          <li>The <strong>Trend Chart</strong> beside it counts defect rows per date, for any column whose name contains "date" — pick it from the <strong>Date column</strong> dropdown. A bare 4-digit value is read as a <code>YYWW</code> work-week code (e.g. <code>2405</code> = 2024, week 5); anything else is parsed as a normal date and collapsed to its calendar day. Like the Pareto, it follows a selection you make on the maps. Only dates/weeks that actually appear in the file are plotted (gaps aren't filled in as zero); rows with a blank or unparseable value are excluded and noted below the chart.</li>
         </ol>
 
         <h3>File format</h3>
@@ -360,7 +364,7 @@
 
   <footer class="app-footer">
     <span class="muted small">Runs entirely in your browser — no data leaves your machine.</span>
-    <span class="muted small" id="appVersionInfo">Version v1.4.0 · Updated 2026-10-23 13:36 (UTC+8)</span>
+    <span class="muted small" id="appVersionInfo">Version v1.5.0 · Updated 2026-10-23 13:58 (UTC+8)</span>
   </footer>
 </div>
 

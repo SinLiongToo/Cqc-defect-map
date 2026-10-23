@@ -116,9 +116,17 @@ Everything runs in the browser — the file never leaves your machine.
   single "Others (N values)" bucket so the chart and its labels stay
   readable; hovering a bar (or its label) shows the exact count, percentage,
   and cumulative percentage, and the same numbers are listed beside the
-  chart. Always reflects every loaded defect regardless of what's selected
-  on the wafer/die maps — it answers "what dominates overall," not "what's
-  in the current selection."
+  chart. **Follows the map selection**: Ctrl/Shift-drag a box around a
+  cluster on the die defect map (or Ctrl/Shift-click dies on the wafer map)
+  and the Pareto — and the Trend chart beside it — recount just those
+  defects, so you can see what a cluster is made of (class, lot, tool…)
+  while the wafer map outlines which dies it came from. A "Showing N
+  selected defects of M" line with a **Show all** button sits above each
+  chart while a selection is active; clicking empty space on a map or Show
+  all goes back to every loaded defect. The busiest die auto-highlighted
+  when a file loads doesn't scope the charts, and the first Ctrl/Shift
+  selection replaces it rather than adding to it. Group-by colors are
+  ranked over the whole dataset, so a value keeps its color either way.
   **Group by** (optional, defaults to off): pick a second column to split
   each bar into a stacked breakdown by that column's values — e.g. Pareto
   of `defect_class`, each bar broken down by `equipment`. Up to 8 distinct
@@ -193,7 +201,9 @@ Everything runs in the browser — the file never leaves your machine.
 6. Scroll down to the **Pareto Chart** and pick any column from the
    dropdown to see which of its values dominate across every loaded defect;
    the **Trend Chart** beside it does the same over time, for any column
-   whose name contains "date".
+   whose name contains "date". Both follow a selection made on the maps
+   (e.g. Ctrl-drag around a cluster on the die defect map) — **Show all**
+   above either chart returns to the full dataset.
 
 ## File format
 
