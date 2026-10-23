@@ -5,8 +5,8 @@
   // Bumped by hand on each ship (see the "ship" skill) -- there's no build
   // step to derive this from automatically, so it's the one thing that has
   // to be remembered and edited alongside a release rather than computed.
-  const APP_VERSION = 'v1.2.0';
-  const APP_UPDATED = '2026-09-23 06:57 (UTC+8)';
+  const APP_VERSION = 'v1.4.0';
+  const APP_UPDATED = '2026-10-23 13:36 (UTC+8)';
   const WAFER_DIAMETER_MM = { 8: 200, 12: 300 };
   const NOTCH_ANGLE_DEG = { down: 0, right: 90, up: 180, left: 270 };
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -615,6 +615,7 @@
     }
 
     state.records = records;
+    exportCsvBtn.disabled = false;
     state.recordsById = new Map();
     state.defectsByDie = new Map();
     for (const rec of records) {
@@ -733,6 +734,145 @@
 
   csvEncoding.addEventListener('change', () => decodeAndParseText());
   sheetSelect.addEventListener('change', () => parseWorkbookSheet(sheetSelect.value));
+
+  /* ===================== Sample test data ===================== */
+  // Generates a mock defect file (12" wafer, 5mm x 5mm die, 80µm scribe --
+  // the UI defaults) with a few recognizable signatures layered over random
+  // noise, so every view has something worth looking at without a real file:
+  // an edge-ring cluster on the wafer map, a scratch line crossing several
+  // dies, an in-die systematic hotspot on the die defect map, and a Void
+  // count that rises over the YYWW fab work weeks for the Trend chart.
+  // Seeded PRNG keeps the data identical on every load.
+  function generateSampleCsv() {
+    let seed = 20251023;
+    const rand = () => {
+      seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+    const gauss = () => Math.sqrt(-2 * Math.log(rand() || 1e-9)) * Math.cos(2 * Math.PI * rand());
+
+    const DIE_MM = 5;
+    const PITCH_MM = DIE_MM + 0.08;
+    const CENTER_INDEX = 31; // matches computeDieGrid's center index for these settings
+    const WEEKS = ['2531', '2532', '2533', '2534', '2535', '2536', '2537', '2538', '2539', '2540', '2541', '2542'];
+    const LOTS = ['LOT-A2501', 'LOT-A2502', 'LOT-B2503', 'LOT-B2504'];
+    const TOOLS = ['ETCH-01', 'ETCH-02', 'CMP-03', 'LITHO-04'];
+    const rows = [];
+    let cqcSeq = 200000;
+
+    // Wafer-level position (mm from wafer center) -> die index + die-local
+    // GDS µm; positions landing in a scribe lane are nudged into the die.
+    function addDefect(wx, wy, defectClass, sizeUm, week) {
+      const i = Math.round(wx / PITCH_MM);
+      const j = Math.round(wy / PITCH_MM);
+      const clampUm = (v) => Math.min(DIE_MM * 1000 - 20, Math.max(20, Math.round(v)));
+      const gx = clampUm((wx - i * PITCH_MM + DIE_MM / 2) * 1000);
+      const gy = clampUm((wy - j * PITCH_MM + DIE_MM / 2) * 1000);
+      const wk = week || pick(WEEKS);
+      const weekIdx = WEEKS.indexOf(wk);
+      // Test date lands a few weeks after the fab work week (ISO date column).
+      const test = new Date(2025, 7, 4 + weekIdx * 7 + 21 + Math.floor(rand() * 6));
+      const testDate = `${test.getFullYear()}-${String(test.getMonth() + 1).padStart(2, '0')}-${String(test.getDate()).padStart(2, '0')}`;
+      rows.push([
+        `CQC-${cqcSeq++}`, i + CENTER_INDEX, j + CENTER_INDEX, gx, gy,
+        defectClass, sizeUm.toFixed(1), LOTS[Math.min(LOTS.length - 1, Math.floor(weekIdx / 3))],
+        pick(TOOLS), wk, testDate,
+      ]);
+    }
+    const randomOnWafer = (maxR) => {
+      const r = maxR * Math.sqrt(rand());
+      const a = rand() * 2 * Math.PI;
+      return [r * Math.cos(a), r * Math.sin(a)];
+    };
+
+    // Random background particles / residue anywhere on the wafer.
+    for (let n = 0; n < 110; n++) {
+      const [wx, wy] = randomOnWafer(140);
+      addDefect(wx, wy, pick(['Particle', 'Particle', 'Particle', 'Residue', 'Pattern Defect']), 0.3 + rand() * 1.5);
+    }
+    // Edge-ring cluster, concentrated on the lower-left arc.
+    for (let n = 0; n < 55; n++) {
+      const r = 122 + rand() * 18;
+      const a = (200 + gauss() * 25) * Math.PI / 180;
+      addDefect(r * Math.cos(a), r * Math.sin(a), pick(['Edge Chip', 'Edge Chip', 'Particle']), 1 + rand() * 3);
+    }
+    // One long scratch crossing the upper-right quadrant, all from one week.
+    for (let n = 0; n < 40; n++) {
+      const t = n / 39;
+      addDefect(20 + t * 70 + gauss() * 0.3, 30 + t * 45 + gauss() * 0.3, 'Scratch', 2 + rand() * 2, '2537');
+    }
+    // In-die systematic hotspot (same die-local spot on many dies), rising over time.
+    WEEKS.forEach((wk, idx) => {
+      for (let n = 0; n < 2 + idx; n++) {
+        const [wx, wy] = randomOnWafer(110);
+        const i = Math.round(wx / PITCH_MM);
+        const j = Math.round(wy / PITCH_MM);
+        const lx = -1.3 + gauss() * 0.08;
+        const ly = 1.3 + gauss() * 0.08;
+        addDefect(i * PITCH_MM + lx, j * PITCH_MM + ly, 'Void', 1.5 + rand() * 1.5, wk);
+      }
+    });
+
+    const header = ['CQC number', 'die_X', 'die_Y', 'GDS-X', 'GDS-Y', 'defect_class', 'defect_size_um', 'lot_id', 'tool', 'fab_date', 'test_date'];
+    return [header, ...rows].map((r) => r.join(',')).join('\n');
+  }
+
+  function loadSampleData() {
+    // Reset wafer setup to the geometry the sample data was generated for.
+    waferSizeSel.value = '12';
+    dieSizeXInput.value = '5';
+    dieSizeYInput.value = '5';
+    scribeLaneInput.value = '80';
+    centerOffsetXInput.value = '0';
+    centerOffsetYInput.value = '0';
+    readInputs();
+
+    csvInput.value = '';
+    csvFileName.textContent = 'sample_test_data.csv (mock)';
+    dropzoneLabel.textContent = 'Replace file';
+    csvError.hidden = true;
+    csvSkippedNote.hidden = true;
+    state.workbook = null;
+    sheetSelectField.hidden = true;
+    csvEncodingField.hidden = false;
+    csvEncoding.value = 'utf-8';
+    state.rawBytes = new TextEncoder().encode(generateSampleCsv());
+    decodeAndParseText();
+  }
+  el('loadSampleBtn').addEventListener('click', loadSampleData);
+
+  /* ===================== Export CSV ===================== */
+  // Writes every loaded defect row back out under its original column
+  // headers (rows dropped at parse time for a missing die_X/die_Y aren't
+  // included), so a file -- XLSX, odd encoding, or the mock sample data --
+  // can be shared as a plain CSV that re-loads cleanly into this app.
+  const exportCsvBtn = el('exportCsvBtn');
+  function exportCsv() {
+    if (!state.records.length) return;
+    const headers = state.paretoColumns;
+    const rows = state.records.map((rec) => headers.map((col) => {
+      const v = getColumnValue(rec, col);
+      return v === null || v === undefined ? '' : v;
+    }));
+    // UTF-8 BOM so Excel opens non-ASCII (e.g. Chinese) values correctly;
+    // this app's own BOM detection reads it back fine.
+    const csv = '﻿' + Papa.unparse({ fields: headers, data: rows });
+    const base = (csvFileName.textContent || 'defects').replace(/\s*\(mock\)$/, '').replace(/\.[^.]+$/, '');
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${base}_export_${stamp}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+  exportCsvBtn.addEventListener('click', exportCsv);
 
   /* ===================== Inputs ===================== */
   function readInputs() {

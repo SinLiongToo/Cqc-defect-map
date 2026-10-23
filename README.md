@@ -15,6 +15,22 @@ Everything runs in the browser — the file never leaves your machine.
   edge exclusion (mm), and notch direction
 - Upload (or drag & drop) a defect file as **CSV, TSV, or Excel (.xlsx/.xls)**
   — comma, tab, semicolon or pipe delimited text files are auto-detected
+- **Sample test data**: no file handy? Click the flask icon next to the
+  "Defect File" heading to load ~300 generated mock defects (12" wafer,
+  5mm x 5mm die — Wafer Setup is reset to match). The data has a few
+  recognizable signatures layered over random particles — an edge-ring
+  cluster and a scratch line on the wafer map, an in-die Void hotspot on
+  the die defect map, `defect_class`/`lot_id`/`tool` columns for the
+  Pareto chart, and `fab_date` (YYWW) / `test_date` columns for the Trend
+  chart — so every view can be tried out. It's generated in the browser
+  and is identical on every load
+- **Export CSV**: the export icon (arrow out of a tray) beside the flask saves every
+  loaded defect row as a UTF-8 CSV (original column headers, with a BOM so
+  Excel shows non-ASCII text correctly), named
+  `<file>_export_<YYYYMMDD>.csv` — handy for sharing an XLSX, an
+  odd-encoding file, or the sample data as a plain CSV that re-loads
+  cleanly here. Rows dropped at load time (blank/invalid die_X/die_Y)
+  aren't included
 - Multi-sheet XLSX workbooks show a **Sheet** picker; the first sheet loads
   by default
 - Automatic UTF-8/UTF-16 byte-order-mark (BOM) detection for text files,
@@ -159,7 +175,9 @@ Everything runs in the browser — the file never leaves your machine.
    For text files, if it doesn't look right, check **File Encoding** —
    it's auto-set when a BOM is detected, otherwise pick the encoding your
    export tool used and it re-parses immediately. For XLSX workbooks with
-   multiple sheets, pick the right one from **Sheet**.
+   multiple sheets, pick the right one from **Sheet**. Or click the flask
+   icon beside the heading to load mock sample data instead, and the
+   export icon next to it to download the loaded data as a CSV to share.
 3. Set **Wafer Size**, **Die Size X/Y**, and **Notch Direction** to match
    your data (before or after uploading — both work).
 4. Hover dies on the wafer map to inspect coordinates; click a die to
