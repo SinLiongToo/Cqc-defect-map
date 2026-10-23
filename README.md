@@ -127,6 +127,17 @@ Everything runs in the browser — the file never leaves your machine.
   when a file loads doesn't scope the charts, and the first Ctrl/Shift
   selection replaces it rather than adding to it. Group-by colors are
   ranked over the whole dataset, so a value keeps its color either way.
+  **It also works in reverse — Pareto → maps**: click a bar (or its x-axis
+  label, or its row in the list) to select every defect in that category;
+  the wafer map outlines their dies, the die defect map highlights their
+  dots, and the Trend chart shows that category over time. Ctrl/Shift-click
+  adds or removes more bars; plain-clicking the only picked bar again
+  un-picks it. The Pareto itself does *not* re-scope to the picked bars
+  (that would collapse it to one 100% bar) — it keeps the breakdown it was
+  showing, outlines the picked bars and fades the rest. Picks made while a
+  map selection was active stay within it (e.g. "the Particles inside this
+  boxed cluster"), and **Clear pick** returns to that selection; **Show
+  all** clears everything. Changing the Pareto column drops the pick.
   **Group by** (optional, defaults to off): pick a second column to split
   each bar into a stacked breakdown by that column's values — e.g. Pareto
   of `defect_class`, each bar broken down by `equipment`. Up to 8 distinct

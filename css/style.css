@@ -296,6 +296,11 @@ code { font-family: var(--font-mono); }
 .pareto-row-head, .pareto-row-sub { display: flex; justify-content: space-between; gap: 8px; }
 .pareto-row-sub { color: var(--text-muted); margin-top: 2px; }
 .pareto-row.vital { border-color: var(--accent-2); }
+.pareto-row { cursor: pointer; }
+.pareto-row:hover { border-color: var(--accent); }
+.pareto-row.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.pareto-row.unpicked { opacity: 0.5; }
+.pareto-pick-outline { fill: none; stroke: var(--accent); stroke-width: 2; pointer-events: none; }
 .pareto-row-groups { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border-soft); }
 .pareto-row-group { display: flex; align-items: center; gap: 5px; color: var(--text-muted); }
 /* Legend: the dependable identity channel for a grouped Pareto's >=2 series

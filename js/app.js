@@ -5,8 +5,8 @@
   // Bumped by hand on each ship (see the "ship" skill) -- there's no build
   // step to derive this from automatically, so it's the one thing that has
   // to be remembered and edited alongside a release rather than computed.
-  const APP_VERSION = 'v1.5.0';
-  const APP_UPDATED = '2026-10-23 13:58 (UTC+8)';
+  const APP_VERSION = 'v1.6.0';
+  const APP_UPDATED = '2026-10-23 14:17 (UTC+8)';
   const WAFER_DIAMETER_MM = { 8: 200, 12: 300 };
   const NOTCH_ANGLE_DEG = { down: 0, right: 90, up: 180, left: 270 };
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -59,6 +59,12 @@
     // load -- the Pareto/Trend charts ignore that one (it would otherwise open
     // them scoped to a single die) and only follow a selection the user made.
     selectionAuto: false,
+    // Set while the selection came from clicking Pareto bars: { base, labels }.
+    // base = the recIds the Pareto was summarizing at the first click (null =
+    // every record), kept so the chart doesn't re-scope to the bars just
+    // picked (that would collapse it to a single 100% bar); labels = picked
+    // bar labels. Any map-side selection change clears it.
+    paretoPick: null,
     rawBytes: null,         // Uint8Array of the last-loaded text file, kept for re-decoding on encoding change
     workbook: null,         // SheetJS workbook, kept for re-parsing on sheet change (xlsx/xls only)
     // Maps the fixed record fields back to the original CSV/XLSX header they
@@ -674,7 +680,7 @@
   const paretoColumnCombo = createCombobox({
     inputEl: paretoColumnInput, listEl: paretoColumnList,
     getOptions: () => state.paretoColumns.map((c) => ({ value: c, label: c })),
-    onSelect: (value) => { state.paretoColumn = value; renderPareto(); },
+    onSelect: (value) => { state.paretoColumn = value; if (!dropParetoPick()) renderPareto(); },
   });
 
   function populateParetoColumnSelect() {
@@ -1235,8 +1241,9 @@
 
   // Every selection change funnels through here so all four views -- wafer
   // outline, die defect map, and the Pareto/Trend charts -- stay in sync.
-  function refreshSelectionViews({ auto = false } = {}) {
+  function refreshSelectionViews({ auto = false, keepParetoPick = false } = {}) {
     state.selectionAuto = auto;
+    if (!keepParetoPick) state.paretoPick = null;
     updateDieCardTitle();
     renderDieDetail();
     renderWafer();
@@ -1584,6 +1591,7 @@
   closeDieCard.addEventListener('click', () => {
     state.selectedDefects = new Set();
     state.selectionAuto = false;
+    state.paretoPick = null;
     dieCardTitle.textContent = 'All dies';
     if (state.records.length) {
       renderDieDetail();
@@ -1705,13 +1713,19 @@
   function computeParetoData() {
     const hasGroup = !!state.paretoGroupColumn;
     const groupRanks = hasGroup ? computeGroupColorRanks() : null;
-    const records = getChartRecords();
+    const pick = state.paretoPick;
+    const records = pick
+      ? (pick.base ? state.records.filter((r) => pick.base.has(r.recId)) : state.records)
+      : getChartRecords();
     const counts = new Map();
+    const recIdsByLabel = new Map(); // label -> [recId], so a clicked bar can select its defects
     const groupBreakdown = new Map(); // mainLabel -> Map(groupLabel -> count)
     for (const rec of records) {
       const raw = getColumnValue(rec, state.paretoColumn);
       const label = (raw === null || raw === undefined || String(raw).trim() === '') ? '(blank)' : String(raw);
       counts.set(label, (counts.get(label) || 0) + 1);
+      if (!recIdsByLabel.has(label)) recIdsByLabel.set(label, []);
+      recIdsByLabel.get(label).push(rec.recId);
       if (hasGroup) {
         const graw = getColumnValue(rec, state.paretoGroupColumn);
         const glabel = (graw === null || graw === undefined || String(graw).trim() === '') ? '(blank)' : String(graw);
@@ -1727,6 +1741,7 @@
       const othersCount = rest.reduce((sum, [, c]) => sum + c, 0);
       const othersLabel = `Others (${rest.length} values)`;
       top.push([othersLabel, othersCount]);
+      recIdsByLabel.set(othersLabel, rest.flatMap(([l]) => recIdsByLabel.get(l)));
       if (hasGroup) {
         // The collapsed categories' own group breakdowns merge into one, so
         // the "Others" bar can still be split by group like any other bar.
@@ -1746,7 +1761,10 @@
     let othersUsedInLegend = false;
     const data = entries.map(([label, count]) => {
       running += count;
-      const result = { label, count, pct: (count / total) * 100, cumPct: (running / total) * 100 };
+      const result = {
+        label, count, pct: (count / total) * 100, cumPct: (running / total) * 100,
+        recIds: recIdsByLabel.get(label) || [],
+      };
       if (hasGroup) {
         const gm = groupBreakdown.get(label) || new Map();
         const named = [];
@@ -1777,6 +1795,41 @@
     return { data, legend };
   }
 
+  // Pareto -> maps: clicking a bar (or its label / list row) selects every
+  // defect in that category, so the wafer map outlines their dies and the
+  // die defect map highlights the dots. Ctrl/Shift-click adds or removes
+  // bars; plain-clicking the only picked bar again un-picks it. Picks are
+  // made within whatever the Pareto was showing at the time (e.g. a cluster
+  // boxed on the die map), and that scope is restored when un-picking.
+  function pickParetoBar(entry, additive, data) {
+    const prev = state.paretoPick;
+    const base = prev ? prev.base : (chartsFollowSelection() ? new Set(state.selectedDefects) : null);
+    let labels;
+    if (additive) {
+      labels = new Set(prev ? prev.labels : []);
+      if (labels.has(entry.label)) labels.delete(entry.label);
+      else labels.add(entry.label);
+    } else {
+      labels = prev && prev.labels.size === 1 && prev.labels.has(entry.label) ? new Set() : new Set([entry.label]);
+    }
+    if (!labels.size) { restoreParetoBase(base); return; }
+    state.paretoPick = { base, labels };
+    state.selectedDefects = new Set(data.filter((e) => labels.has(e.label)).flatMap((e) => e.recIds));
+    refreshSelectionViews({ keepParetoPick: true });
+  }
+  function restoreParetoBase(base) {
+    state.paretoPick = null;
+    state.selectedDefects = base ? new Set(base) : new Set();
+    refreshSelectionViews();
+  }
+  // Drops an active pick (e.g. the Pareto column changed, so the picked
+  // labels no longer mean anything). Returns true if it re-rendered.
+  function dropParetoPick() {
+    if (!state.paretoPick) return false;
+    restoreParetoBase(state.paretoPick.base);
+    return true;
+  }
+
   // "Showing N selected of M" note above a chart, with a Show all button
   // (clears the selection), so it's never ambiguous what a chart covers.
   function updateScopeNote(noteEl) {
@@ -1790,7 +1843,20 @@
 
   function renderPareto() {
     paretoSvg.innerHTML = '';
-    updateScopeNote(paretoScopeNote);
+    if (state.paretoPick) {
+      const { base, labels } = state.paretoPick;
+      const n = state.selectedDefects.size;
+      const names = [...labels].map((l) => `<strong>${escapeHtml(l)}</strong>`).join(', ');
+      paretoScopeNote.innerHTML = `Highlighting ${names} — ${n.toLocaleString()} defect${n === 1 ? '' : 's'} on the maps`
+        + (base ? ` (within ${base.size.toLocaleString()} selected)` : '')
+        + ' <button type="button" class="text-btn pick-clear">Clear pick</button>'
+        + '<button type="button" class="text-btn scope-show-all">Show all</button>';
+      paretoScopeNote.querySelector('.pick-clear').addEventListener('click', dropParetoPick);
+      paretoScopeNote.querySelector('.scope-show-all').addEventListener('click', () => restoreParetoBase(null));
+      paretoScopeNote.hidden = false;
+    } else {
+      updateScopeNote(paretoScopeNote);
+    }
     if (!state.records.length || !state.paretoColumn) {
       paretoEmptyState.hidden = false;
       paretoList.innerHTML = '';
@@ -1866,8 +1932,12 @@
     // mark spec.
     const SEGMENT_GAP = 1.5;
 
+    const picked = state.paretoPick ? state.paretoPick.labels : null;
+    const onPick = (entry) => (e) => { hideTooltip(); pickParetoBar(entry, e.ctrlKey || e.metaKey || e.shiftKey, data); };
+
     data.forEach((entry, i) => {
       const cx = x0 + bandW * (i + 0.5);
+      const isPicked = !!picked && picked.has(entry.label);
       // "Vital few" bars (up through the 80% cumulative cutoff) are drawn at
       // full opacity; the "trivial many" tail is dimmed, same visual
       // language as the die defect map's selected-vs-dimmed dots. This
@@ -1876,7 +1946,8 @@
       // overall," which is orthogonal to what a grouped bar's colors say
       // ("what this bar is made of").
       const vital = i <= cutoffIndex;
-      const opacity = vital ? 0.9 : 0.45;
+      // While bars are picked, the unpicked ones fade back so the pick reads.
+      const opacity = picked ? (isPicked ? 1 : 0.2) : (vital ? 0.9 : 0.45);
       const wholeBarTip = `${entry.label}\nCount: ${entry.count} (${entry.pct.toFixed(1)}%)\nCumulative: ${entry.cumPct.toFixed(1)}%`;
 
       if (entry.segments) {
@@ -1897,6 +1968,7 @@
           rect.addEventListener('mouseenter', (e) => showTooltip(e.clientX, e.clientY, segTip));
           rect.addEventListener('mousemove', (e) => showTooltip(e.clientX, e.clientY, segTip));
           rect.addEventListener('mouseleave', hideTooltip);
+          rect.addEventListener('click', onPick(entry));
           frag.appendChild(rect);
           cumCount = segTopCount;
         }
@@ -1910,6 +1982,7 @@
         bar.addEventListener('mouseenter', (e) => showTooltip(e.clientX, e.clientY, wholeBarTip));
         bar.addEventListener('mousemove', (e) => showTooltip(e.clientX, e.clientY, wholeBarTip));
         bar.addEventListener('mouseleave', hideTooltip);
+        bar.addEventListener('click', onPick(entry));
         frag.appendChild(bar);
       }
 
@@ -1922,7 +1995,17 @@
       xLabel.addEventListener('mouseenter', (e) => showTooltip(e.clientX, e.clientY, wholeBarTip));
       xLabel.addEventListener('mousemove', (e) => showTooltip(e.clientX, e.clientY, wholeBarTip));
       xLabel.addEventListener('mouseleave', hideTooltip);
+      xLabel.addEventListener('click', onPick(entry));
+      xLabel.style.cursor = 'pointer';
       frag.appendChild(xLabel);
+      if (isPicked) {
+        // Outline around the whole picked bar (works for stacked bars too).
+        const barTop = y1 - (entry.count / yMax) * plotH;
+        frag.appendChild(svgEl('rect', {
+          class: 'pareto-pick-outline', x: cx - barW / 2 - 3, y: barTop - 3,
+          width: barW + 6, height: Math.max(y1 - barTop, 0.5) + 6, rx: 3,
+        }));
+      }
 
       linePoints.push([cx, y1 - (entry.cumPct / 100) * plotH, wholeBarTip]);
     });
@@ -1963,7 +2046,10 @@
     paretoList.innerHTML = '';
     data.forEach((entry, i) => {
       const row = document.createElement('div');
-      row.className = 'pareto-row' + (i <= cutoffIndex ? ' vital' : '');
+      row.className = 'pareto-row' + (i <= cutoffIndex ? ' vital' : '')
+        + (picked ? (picked.has(entry.label) ? ' picked' : ' unpicked') : '');
+      row.title = 'Click to highlight these defects on the maps (Ctrl/Shift-click to add)';
+      row.addEventListener('click', onPick(entry));
       let html = `
         <div class="pareto-row-head"><span>#${i + 1} ${escapeHtml(entry.label)}</span><span>${entry.count}</span></div>
         <div class="pareto-row-sub"><span>${entry.pct.toFixed(1)}% of total</span><span>Cum ${entry.cumPct.toFixed(1)}%</span></div>
