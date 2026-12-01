@@ -222,6 +222,59 @@
         </div>
       </section>
 
+      <section class="stage-card zonal-card" id="zonalCard">
+        <div class="stage-header">
+          <h2>Zonal Analysis</h2>
+          <label class="gds-calibration">
+            <span class="muted small">Zones</span>
+            <select id="zoneScheme" class="calib-input calib-select zonal-select" aria-label="Zone scheme">
+              <option value="ring" selected>Radial rings</option>
+              <option value="sector">Angular sectors</option>
+              <option value="ringSector">Ring × sector</option>
+            </select>
+          </label>
+          <label class="gds-calibration" id="zoneRingsField">
+            <span class="muted small">Rings</span>
+            <select id="zoneRings" class="calib-input calib-select" aria-label="Number of radial rings">
+              <option value="3">3</option>
+              <option value="4" selected>4</option>
+              <option value="5">5</option>
+            </select>
+          </label>
+          <label class="gds-calibration" id="zoneSectorsField" hidden>
+            <span class="muted small">Sectors</span>
+            <select id="zoneSectors" class="calib-input calib-select" aria-label="Number of angular sectors">
+              <option value="4" selected>4</option>
+              <option value="8">8</option>
+            </select>
+          </label>
+          <label class="gds-calibration">
+            <span class="muted small">Rank by</span>
+            <select id="zoneRankBy" class="calib-input calib-select zonal-select" aria-label="Rank zones by">
+              <option value="rate" selected>CQC die rate (%)</option>
+              <option value="density">Defects per 100 dies</option>
+              <option value="cqcs">CQC count</option>
+              <option value="defects">Defect count</option>
+            </select>
+          </label>
+          <button type="button" class="icon-btn small-icon-btn" id="zonalFullViewBtn" title="Full view" aria-label="Open zonal analysis in full view">
+            <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm16 0h-2v4h-4v2h6v-6Z"/></svg>
+          </button>
+        </div>
+        <p class="muted small stage-hint">Splits the wafer into radial rings (equal-area: Center → Edge) and/or angular sectors (named as the wafer map is drawn) and compares how badly each zone is hit. Rates are normalized by the zone's die count (usable dies only — partial dies in the edge exclusion can't ship, so can't become a CQC), so a large zone isn't "worse" just because it holds more dies. <strong>×avg</strong> = zone rate ÷ whole-wafer rate; <strong>z</strong> compares the zone against the rest of the wafer (|z| ≥ 2 ≈ unlikely to be chance).</p>
+        <p class="small selection-tip"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 8a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1Zm0-4a1.25 1.25 0 1 0 0 2.5A1.25 1.25 0 0 0 12 6Z"/></svg><span><strong>Tip:</strong> <strong>click a zone</strong> (or its row) to highlight its defects on both maps and break them down in the Pareto &amp; Trend charts — e.g. Pareto by <code>defect_class</code> or <code>tp_version</code> for just the worst zone. Click it again to un-pick. It follows a map / Pareto selection too: click a Pareto bar to see which zone that category concentrates in.</span></p>
+        <p class="muted small scope-note" id="zonalScopeNote" hidden></p>
+        <div class="zonal-summary" id="zonalSummary" hidden></div>
+        <div class="zonal-stage" id="zonalStage">
+          <div class="zonal-svg-wrap">
+            <svg id="zonalSvg" viewBox="0 0 420 420" role="img" aria-label="Zonal analysis wafer schematic"></svg>
+            <p class="empty-state" id="zonalEmptyState">Upload a CSV to compare defect rates by wafer zone.</p>
+            <p class="muted small zonal-key" id="zonalKey" hidden></p>
+          </div>
+          <div class="pareto-list zonal-list" id="zonalList"></div>
+        </div>
+      </section>
+
       <section class="stage-card" id="paretoCard">
         <div class="stage-header">
           <h2>Pareto Chart</h2>
@@ -309,9 +362,10 @@
           <li>Set <strong>Wafer Size</strong>, <strong>Die Size</strong>, and <strong>Notch Direction</strong> to match your data — before or after uploading, both work.</li>
           <li>Hover a die on the wafer map for its coordinate. Clicking a wafer die highlights its <em>entire</em> set of defects; clicking a dot on the die defect map highlights just that <em>one</em> defect. Ctrl/Cmd/Shift-click, or -drag a box, on either map to add more to the selection; click empty space to clear it.</li>
           <li>Use <strong>Wafer Center</strong> and <strong>GDS Origin Offset</strong> (with their auto-calibrate icons) if the map doesn't line up with your data.</li>
-          <li>Every plot (wafer map, die defect map, Pareto chart, Trend chart) has a full-view icon in its header to inspect it at a larger size in a modal.</li>
+          <li>Every plot (wafer map, die defect map, zonal analysis, Pareto chart, Trend chart) has a full-view icon in its header to inspect it at a larger size in a modal.</li>
           <li>The <strong>Column</strong>, <strong>Group by</strong>, and <strong>Date column</strong> pickers are type-to-search — click one and start typing to filter instead of scrolling through every column in a wide file; arrow keys + Enter to confirm, Escape to cancel.</li>
           <li>The <strong>Pareto Chart</strong> below the two maps counts how often each value of any column occurs (pick it from the <strong>Column</strong> dropdown) — sorted most to least common, with a cumulative-% line and an 80% "vital few" cutoff. It follows the selection on the two maps: Ctrl/Shift-drag a box around a cluster on the die defect map (or select dies on the wafer map) and the Pareto shows just those defects, with a "Showing N selected defects of M" line and a <strong>Show all</strong> button above it. With nothing selected it covers every loaded defect (the die auto-highlighted when a file loads doesn't count). It also works in reverse: click a Pareto bar or row to highlight that category's defects on the wafer map and die defect map (Ctrl/Shift-click to pick several bars, click again to un-pick); the Pareto keeps showing the same breakdown with the picked bars outlined, and <strong>Clear pick</strong> returns to the previous selection. Optionally pick a second column with <strong>Group by</strong> to split each bar into a color-coded breakdown (up to 8 named values plus a shared "Other"); a legend and the per-bar list both spell out the exact numbers, so color is never the only way to read it.</li>
+          <li>The <strong>Zonal Analysis</strong> card splits the wafer into equal-area <strong>radial rings</strong> (Center → Edge), <strong>angular sectors</strong> (quadrants or octants, named as the wafer map is drawn), or both, and ranks the zones by CQC die rate (% of the zone's dies with at least one defect), defects per 100 dies, CQC count, or defect count. The summary line names the most severe zone, how many times the wafer average it is, a z-score against the rest of the wafer (|z| ≥ 2 is unlikely to be chance), and the zone's top value in the current Pareto column. Click a zone or its row to select its defects so the maps, Pareto and Trend show just that zone; it also follows a selection made elsewhere (e.g. click a Pareto bar to see which zone that category concentrates in).</li>
           <li>The <strong>Trend Chart</strong> beside it counts defect rows per date, for any column whose name contains "date" — pick it from the <strong>Date column</strong> dropdown. A bare 4-digit value is read as a <code>YYWW</code> work-week code (e.g. <code>2405</code> = 2024, week 5); anything else is parsed as a normal date and collapsed to its calendar day. Like the Pareto, it follows a selection you make on the maps — or on the Pareto: click a Pareto bar to see that category's trend. Only dates/weeks that actually appear in the file are plotted (gaps aren't filled in as zero); rows with a blank or unparseable value are excluded and noted below the chart.</li>
         </ol>
 

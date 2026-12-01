@@ -234,6 +234,39 @@ code { font-family: var(--font-mono); }
 .scope-note strong { color: var(--accent); }
 .scope-note .text-btn { padding: 2px 8px; font-size: 12px; }
 
+/* ===================== Zonal analysis ===================== */
+@media (min-width: 1200px) { .zonal-card { grid-column: 1 / -1; } }
+.zonal-select { width: auto; }
+.zonal-stage { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.zonal-svg-wrap { position: relative; }
+#zonalSvg { width: 100%; height: auto; background: var(--bg-inset); border-radius: 10px; border: 1px solid var(--border-soft); }
+.zonal-key { margin: 6px 0 0; }
+.zonal-list { max-height: 440px; }
+.zonal-summary {
+  margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--sev-high);
+  border-radius: 8px; background: var(--bg-inset); font-size: 13px; line-height: 1.5;
+}
+.zonal-summary strong { color: var(--text); }
+.zonal-summary .muted { display: block; margin-top: 2px; }
+.zone-path { stroke: var(--border); stroke-width: 1; cursor: pointer; transition: filter 0.15s ease; }
+.zone-path:hover { filter: brightness(1.25); }
+.zone-path.empty { cursor: default; }
+.zone-path.worst { stroke: var(--sev-high); stroke-width: 2.5; }
+.zone-path.picked { stroke: var(--accent); stroke-width: 3; }
+.zone-label { font-family: var(--font-mono); font-size: 11px; font-weight: 700; fill: var(--text); pointer-events: none;
+  paint-order: stroke; stroke: var(--bg-inset); stroke-width: 3px; stroke-linejoin: round; }
+.zone-die-dot { fill: var(--text); opacity: 0.55; pointer-events: none; }
+.zone-outline { fill: none; stroke: var(--text-muted); stroke-width: 1.5; pointer-events: none; }
+.zone-notch { fill: var(--accent); pointer-events: none; }
+.zone-tag { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 10.5px; margin-left: 6px; border: 1px solid currentColor; }
+.zone-tag.hot { color: var(--sev-high); }
+.zone-tag.warm { color: var(--sev-mid); }
+.zone-tag.cool { color: var(--success); }
+.zonal-list .pareto-row.worst { border-color: var(--sev-high); }
+.zone-bar { height: 4px; border-radius: 2px; background: var(--sev-high); margin-top: 6px; }
+#fullViewBody .zonal-stage { grid-template-columns: minmax(0, 1fr) minmax(0, 380px); }
+#fullViewBody #zonalSvg { max-height: 66vh; }
+
 .gds-calibration { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .die-toolbar { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 12px; }
 .calib-input {
@@ -392,7 +425,7 @@ code { font-family: var(--font-mono); }
   .sidebar-backdrop.open {
     display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 30;
   }
-  .die-stage, .pareto-stage { grid-template-columns: 1fr; }
+  .die-stage, .pareto-stage, .zonal-stage { grid-template-columns: 1fr; }
   .die-defect-list, .pareto-list { max-height: 240px; }
 }
 

@@ -107,7 +107,28 @@ Everything runs in the browser — the file never leaves your machine.
   instead of scrolling through every column in a wide file. Arrow keys move
   the highlight, Enter confirms, Escape cancels back to the current
   selection.
-- **Pareto chart**: below the two maps, counts how often each value of *any*
+- **Zonal analysis (radial / zonal map)**: a full-width card below the two
+  maps that answers "which part of the wafer is worst?". **Zones** picks the
+  layout — **Radial rings** (3–5 equal-area rings, Center → Edge, so each
+  ring holds a similar number of dies), **Angular sectors** (4 quadrants or
+  8 octants, named as the wafer map is drawn, notch included), or
+  **Ring × sector**. **Rank by** picks the severity metric: CQC die rate
+  (% of the zone's dies with at least one defect — the default), defects per
+  100 dies, CQC count, or defect count. Rates use usable dies only as the
+  denominator (partial dies in the edge exclusion can't ship, so can't
+  become a CQC — counting them would make the Edge look healthier than it
+  is). Each zone shows **×avg** (its per-die rate ÷ the whole-wafer rate)
+  and a **z-score** against the rest of the wafer (two-proportion test for
+  the die rate, Poisson for the counts; |z| ≥ 2 ≈ unlikely to be chance),
+  and is tagged HOT / elevated / low accordingly. A summary line names the
+  most severe zone, how significant it is, and its top value in the current
+  Pareto column. The schematic shades each zone by ×avg and dots every die
+  with a CQC, so a tight cluster and a spread-out rate look different.
+  Click a zone (or its row) to select its defects — the maps, Pareto and
+  Trend then show just that zone (e.g. Pareto by `tp_version` for the worst
+  zone); click it again to un-pick. It also follows any other selection, so
+  clicking a Pareto bar shows which zone that category concentrates in
+- **Pareto chart**: below the zonal analysis, counts how often each value of *any*
   loaded column occurs — pick the column from the **Column** dropdown (every
   die_X/die_Y/GDS-X/GDS-Y/ECID field plus every extra column in the file is
   offered; defaults to the first extra column, since that's most often a
@@ -175,8 +196,8 @@ Everything runs in the browser — the file never leaves your machine.
   isn't known. Beyond 12 points, most x-axis text labels are thinned out to
   stay legible; every point is still plotted and shows its exact date/count
   on hover.
-- **Full view**: every plot — wafer map, die defect map, Pareto chart, and
-  Trend chart — has its own icon in its header that opens it in a large
+- **Full view**: every plot — wafer map, die defect map, zonal analysis,
+  Pareto chart, and Trend chart — has its own icon in its header that opens it in a large
   shared modal (the same live SVG/list elements are reparented in and back
   out on close, not cloned, so no data, state, or interactivity is ever
   lost). Still scoped/filtered exactly the same as inline; just bigger.
@@ -208,10 +229,13 @@ Everything runs in the browser — the file never leaves your machine.
    either map adds more to the selection instead of replacing it; click
    empty space to clear the whole selection.
 5. Click the full-view icon in any plot's header (wafer map, die defect
-   map, Pareto chart, Trend chart) to inspect it at a larger size, or the
+   map, zonal analysis, Pareto chart, Trend chart) to inspect it at a larger size, or the
    help icon in the top bar for a walkthrough and the file format reference
    at any time.
-6. Scroll down to the **Pareto Chart** and pick any column from the
+6. Below the maps, the **Zonal Analysis** card names the most severe
+   wafer zone (radial rings and/or angular sectors) and how far above the
+   wafer average it is; click a zone to narrow the maps and charts to it.
+7. Scroll down to the **Pareto Chart** and pick any column from the
    dropdown to see which of its values dominate across every loaded defect;
    the **Trend Chart** beside it does the same over time, for any column
    whose name contains "date". Both follow a selection made on the maps

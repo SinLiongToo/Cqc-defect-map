@@ -78,6 +78,14 @@
     paretoGroupColumn: '', // currently selected header to stack/split each Pareto bar by; '' = no grouping
     trendColumns: [],   // headers whose name contains "date" (case-insensitive), offered by the Trend chart
     trendColumn: null,  // currently selected header for the Trend chart
+    zoneScheme: 'ring', // zonal analysis layout: 'ring' | 'sector' | 'ringSector'
+    zoneRings: 4,       // equal-area radial rings (3-5)
+    zoneSectors: 4,     // angular sectors (4 quadrants or 8 octants)
+    zoneRankBy: 'rate', // 'rate' | 'density' | 'cqcs' | 'defects'
+    // Set while the selection came from clicking a zone: { base, zoneId, name },
+    // same idea as paretoPick -- base is what the zonal analysis summarized
+    // before the click, so it doesn't collapse to the picked zone alone.
+    zonePick: null,
   };
 
   function dieKey(x, y) { return `${x},${y}`; }
@@ -203,6 +211,20 @@
   const trendSvgWrap = el('trendSvgWrap');
   const trendFullViewBtn = el('trendFullViewBtn');
   const appVersionInfo = el('appVersionInfo');
+  const zonalCard = el('zonalCard');
+  const zonalSvg = el('zonalSvg');
+  const zonalList = el('zonalList');
+  const zonalStage = el('zonalStage');
+  const zonalSummary = el('zonalSummary');
+  const zonalScopeNote = el('zonalScopeNote');
+  const zonalEmptyState = el('zonalEmptyState');
+  const zonalKey = el('zonalKey');
+  const zoneSchemeSel = el('zoneScheme');
+  const zoneRingsSel = el('zoneRings');
+  const zoneSectorsSel = el('zoneSectors');
+  const zoneRankBySel = el('zoneRankBy');
+  const zoneRingsField = el('zoneRingsField');
+  const zoneSectorsField = el('zoneSectorsField');
 
   /* ===================== Searchable combobox ===================== */
   // A lightweight typeahead replacement for a plain <select> -- filters as
@@ -351,6 +373,7 @@
   waferFullViewBtn.addEventListener('click', () => openFullView(waferCard, [waferStage], 'Wafer Map — Full View'));
   fullViewBtn.addEventListener('click', () => openFullView(dieCard, [dieToolbar, dieStage], 'Die Defect Map — Full View'));
   paretoFullViewBtn.addEventListener('click', () => openFullView(paretoCard, [paretoScopeNote, paretoStage], 'Pareto Chart — Full View'));
+  el('zonalFullViewBtn').addEventListener('click', () => openFullView(zonalCard, [zonalScopeNote, zonalSummary, zonalStage], 'Zonal Analysis — Full View'));
   trendFullViewBtn.addEventListener('click', () => openFullView(trendCard, [trendScopeNote, trendSvgWrap, trendExcludedNote], 'Trend Chart — Full View'));
   closeFullView.addEventListener('click', exitFullView);
   fullViewModal.addEventListener('click', (e) => { if (e.target === fullViewModal) exitFullView(); });
@@ -660,6 +683,8 @@
       if (defects.length > busiestCount) { busiestCount = defects.length; busiestKey = key; }
     }
     state.selectedDefects = new Set();
+    state.paretoPick = null;
+    state.zonePick = null;
     populateParetoColumnSelect();
     populateParetoGroupSelect();
     populateTrendColumnSelect();
@@ -680,7 +705,7 @@
   const paretoColumnCombo = createCombobox({
     inputEl: paretoColumnInput, listEl: paretoColumnList,
     getOptions: () => state.paretoColumns.map((c) => ({ value: c, label: c })),
-    onSelect: (value) => { state.paretoColumn = value; if (!dropParetoPick()) renderPareto(); },
+    onSelect: (value) => { state.paretoColumn = value; if (!dropParetoPick()) { renderPareto(); renderZonal(); } },
   });
 
   function populateParetoColumnSelect() {
@@ -1261,12 +1286,14 @@
 
   // Every selection change funnels through here so all four views -- wafer
   // outline, die defect map, and the Pareto/Trend charts -- stay in sync.
-  function refreshSelectionViews({ auto = false, keepParetoPick = false } = {}) {
+  function refreshSelectionViews({ auto = false, keepParetoPick = false, keepZonePick = false } = {}) {
     state.selectionAuto = auto;
     if (!keepParetoPick) state.paretoPick = null;
+    if (!keepZonePick) state.zonePick = null;
     updateDieCardTitle();
     renderDieDetail();
     renderWafer();
+    renderZonal();
     renderPareto();
     renderTrend();
   }
@@ -1612,6 +1639,7 @@
     state.selectedDefects = new Set();
     state.selectionAuto = false;
     state.paretoPick = null;
+    state.zonePick = null;
     dieCardTitle.textContent = 'All dies';
     if (state.records.length) {
       renderDieDetail();
@@ -1622,6 +1650,7 @@
       dieEmptyState.hidden = false;
     }
     renderWafer();
+    renderZonal();
     renderPareto();
     renderTrend();
   });
@@ -2084,6 +2113,395 @@
     });
   }
 
+  /* ===================== Zonal analysis ===================== */
+  // Splits the wafer into radial rings and/or angular sectors and compares
+  // each zone's defect burden, normalized by how many dies the zone holds
+  // (an outer ring has far more dies than the center, so raw counts alone
+  // would always blame it). Rings are equal-AREA (boundaries at
+  // R*sqrt(k/n)) so every ring holds a similar number of dies and the rates
+  // are comparably stable. Sectors are named in the wafer map's *displayed*
+  // frame (after the notch rotation), so "Lower-left" means lower-left as
+  // the user sees it on the wafer map.
+  const ZONAL_VIEWBOX = 420;
+  const ZONAL_RADIUS_PX = 180;
+  const RING_NAMES = {
+    3: ['Center', 'Middle', 'Edge'],
+    4: ['Center', 'Inner', 'Outer', 'Edge'],
+    5: ['Center', 'Inner', 'Middle', 'Outer', 'Edge'],
+  };
+  // Math-convention angles (0° = right, counter-clockwise, y up).
+  const SECTOR_DEFS = {
+    4: { names: ['Upper-right', 'Upper-left', 'Lower-left', 'Lower-right'], start: 0 },
+    8: { names: ['Right', 'Upper-right', 'Top', 'Upper-left', 'Left', 'Lower-left', 'Bottom', 'Lower-right'], start: -22.5 },
+  };
+  const ZONE_RANK_LABELS = {
+    rate: 'CQC die rate', density: 'defects / 100 dies', cqcs: 'CQCs', defects: 'defects',
+  };
+
+  // Wafer-frame position (mm, y up) -> display angle in degrees, applying the
+  // same rotation the wafer map's <g> uses for the notch direction.
+  function displayAngleDeg(cx, cy) {
+    const rot = (NOTCH_ANGLE_DEG[state.notch] || 0) * Math.PI / 180;
+    const x0 = cx;
+    const y0 = -cy; // SVG y grows downward
+    const sx = x0 * Math.cos(rot) - y0 * Math.sin(rot);
+    const sy = x0 * Math.sin(rot) + y0 * Math.cos(rot);
+    return (Math.atan2(-sy, sx) * 180 / Math.PI + 360) % 360;
+  }
+
+  function buildZones(radiusMm) {
+    const scheme = state.zoneScheme;
+    const nRings = scheme === 'sector' ? 1 : state.zoneRings;
+    const nSectors = scheme === 'ring' ? 1 : state.zoneSectors;
+    const ringNames = RING_NAMES[nRings] || [];
+    const sectorDef = SECTOR_DEFS[nSectors];
+    const zones = [];
+    for (let ri = 0; ri < nRings; ri++) {
+      for (let si = 0; si < nSectors; si++) {
+        const r0 = radiusMm * Math.sqrt(ri / nRings);
+        const r1 = radiusMm * Math.sqrt((ri + 1) / nRings);
+        const span = 360 / nSectors;
+        const a0 = nSectors === 1 ? 0 : sectorDef.start + si * span;
+        const parts = [];
+        if (nRings > 1) parts.push(ringNames[ri]);
+        if (nSectors > 1) parts.push(sectorDef.names[si]);
+        zones.push({
+          id: `${scheme}:${nRings}:${nSectors}:${ri}:${si}`, name: parts.join(' · '),
+          ri, si, r0, r1, a0, a1: a0 + (nSectors === 1 ? 360 : span),
+          dies: 0, defDies: 0, defects: 0, cqcSet: new Set(), recIds: [], dieCenters: [], valueCounts: new Map(),
+        });
+      }
+    }
+    const zoneFor = (cx, cy) => {
+      const r = Math.hypot(cx, cy);
+      const ri = Math.min(nRings - 1, Math.floor(nRings * (r / radiusMm) ** 2));
+      let si = 0;
+      if (nSectors > 1) {
+        const a = (displayAngleDeg(cx, cy) - sectorDef.start + 360) % 360;
+        si = Math.min(nSectors - 1, Math.floor(a / (360 / nSectors)));
+      }
+      return zones[ri * nSectors + si];
+    };
+    return { zones, zoneFor };
+  }
+
+  // Two-sample z-score: the zone vs. the rest of the wafer. For the die-rate
+  // metric it's a two-proportion z-test (k dies with a CQC out of n dies);
+  // for the count metrics it treats counts as Poisson per die.
+  function zoneZScore(k1, n1, k2, n2, binomial) {
+    if (n1 <= 0 || n2 <= 0) return 0;
+    const pooled = (k1 + k2) / (n1 + n2);
+    const variance = binomial
+      ? pooled * (1 - pooled) * (1 / n1 + 1 / n2)
+      : pooled * (1 / n1 + 1 / n2);
+    if (variance <= 0) return 0;
+    return (k1 / n1 - k2 / n2) / Math.sqrt(variance);
+  }
+
+  // Records the zonal analysis summarizes: while a zone is picked, whatever
+  // it was summarizing at the time of the pick (so it doesn't collapse to
+  // the picked zone alone); otherwise the same scope as the Pareto/Trend.
+  function getZonalRecords() {
+    if (state.zonePick) {
+      const { base } = state.zonePick;
+      return base ? state.records.filter((r) => base.has(r.recId)) : state.records;
+    }
+    return getChartRecords();
+  }
+
+  function computeZonalData() {
+    const grid = computeDieGrid();
+    const { zones, zoneFor } = buildZones(grid.radiusMm);
+    // Denominator = dies that could actually ship (usable, i.e. clear of the
+    // edge exclusion), plus any excluded die that has defects in the file
+    // anyway. Counting partial edge dies that can never become a CQC would
+    // dilute the Edge zone and make it look healthier than it is.
+    const dieZone = new Map();
+    for (const die of grid.dies) {
+      const key = dieKey(die.i, die.j);
+      if (!die.usable && !state.defectsByDie.has(key)) continue;
+      const zone = zoneFor(die.cx, die.cy);
+      zone.dies++;
+      dieZone.set(key, { zone, die });
+    }
+    const records = getZonalRecords();
+    const valueCol = state.paretoColumn;
+    const defDieSeen = new Set();
+    let offGrid = 0;
+    for (const rec of records) {
+      const key = dieKey(rec.dieX, rec.dieY);
+      const hit = dieZone.get(key);
+      if (!hit) { offGrid++; continue; }
+      const { zone, die } = hit;
+      zone.defects++;
+      zone.recIds.push(rec.recId);
+      if (!defDieSeen.has(key)) { defDieSeen.add(key); zone.defDies++; zone.dieCenters.push([die.cx, die.cy]); }
+      const cqc = rec.ecid !== null && rec.ecid !== undefined && String(rec.ecid).trim() !== '' ? String(rec.ecid) : `die:${key}`;
+      zone.cqcSet.add(cqc);
+      if (valueCol) {
+        const v = getColumnValue(rec, valueCol);
+        const label = v === null || v === undefined || String(v).trim() === '' ? '(blank)' : String(v);
+        zone.valueCounts.set(label, (zone.valueCounts.get(label) || 0) + 1);
+      }
+    }
+
+    const totals = zones.reduce((t, z) => ({
+      dies: t.dies + z.dies, defDies: t.defDies + z.defDies,
+      defects: t.defects + z.defects, cqcs: t.cqcs + z.cqcSet.size,
+    }), { dies: 0, defDies: 0, defects: 0, cqcs: 0 });
+
+    const rankBy = state.zoneRankBy;
+    // The "k" each metric is built from (rate: dies with a CQC; density and
+    // defects: defect rows; cqcs: distinct CQC numbers) -- the ×avg and z
+    // columns always compare per-die rates of that k, never raw counts.
+    const kOf = (z) => (rankBy === 'rate' ? z.defDies : rankBy === 'cqcs' ? z.cqcSet.size : z.defects);
+    const kTotal = rankBy === 'rate' ? totals.defDies : rankBy === 'cqcs' ? totals.cqcs : totals.defects;
+    const avgRate = totals.dies ? kTotal / totals.dies : 0;
+    for (const z of zones) {
+      z.cqcs = z.cqcSet.size;
+      z.ratePct = z.dies ? (z.defDies / z.dies) * 100 : 0;
+      z.per100 = z.dies ? (z.defects / z.dies) * 100 : 0;
+      const k = kOf(z);
+      z.value = rankBy === 'rate' ? z.ratePct : rankBy === 'density' ? z.per100 : k;
+      z.ratio = z.dies && avgRate ? (k / z.dies) / avgRate : 0;
+      z.z = zoneZScore(k, z.dies, kTotal - k, totals.dies - z.dies, rankBy === 'rate');
+      let top = null;
+      for (const [label, count] of z.valueCounts) if (!top || count > top.count) top = { label, count };
+      z.top = top;
+    }
+    const ranked = zones.filter((z) => z.dies > 0)
+      .sort((a, b) => b.value - a.value || b.defects - a.defects);
+    return { grid, zones, ranked, totals, avgRate, offGrid, recordCount: records.length, valueCol };
+  }
+
+  function formatZoneValue(z, rankBy) {
+    if (rankBy === 'rate') return `${z.ratePct.toFixed(1)}%`;
+    if (rankBy === 'density') return z.per100.toFixed(1);
+    return String(z.value);
+  }
+
+  function zoneHeatTag(z) {
+    if (z.ratio >= 1.5 && z.z >= 2) return '<span class="zone-tag hot">HOT</span>';
+    if (z.ratio >= 1.2 && z.z >= 1.5) return '<span class="zone-tag warm">elevated</span>';
+    if (z.ratio <= 0.67 && z.z <= -2) return '<span class="zone-tag cool">low</span>';
+    return '';
+  }
+
+  // Annular sector path (ring segment) in the zonal SVG's display frame.
+  function zonePathD(r0, r1, a0, a1) {
+    const c = ZONAL_VIEWBOX / 2;
+    const pt = (r, aDeg) => {
+      const a = aDeg * Math.PI / 180;
+      return `${(c + r * Math.cos(a)).toFixed(2)} ${(c - r * Math.sin(a)).toFixed(2)}`;
+    };
+    if (a1 - a0 >= 360) {
+      const circle = (r) => `M ${c + r} ${c} A ${r} ${r} 0 1 0 ${c - r} ${c} A ${r} ${r} 0 1 0 ${c + r} ${c} Z`;
+      return circle(r1) + (r0 > 0 ? ' ' + circle(r0) : '');
+    }
+    const large = a1 - a0 > 180 ? 1 : 0;
+    // Increasing math angle runs counter-clockwise on screen -> sweep-flag 0.
+    let d = `M ${pt(r1, a0)} A ${r1} ${r1} 0 ${large} 0 ${pt(r1, a1)}`;
+    if (r0 > 0) d += ` L ${pt(r0, a1)} A ${r0} ${r0} 0 ${large} 1 ${pt(r0, a0)} Z`;
+    else d += ` L ${c} ${c} Z`;
+    return d;
+  }
+
+  // Click a zone: select its defects (within whatever the zonal analysis was
+  // summarizing), so the maps, Pareto and Trend all narrow to that zone.
+  // Clicking the picked zone again restores the previous selection.
+  function pickZone(zone) {
+    if (!zone.recIds.length) return;
+    const prev = state.zonePick;
+    const base = prev ? prev.base : (chartsFollowSelection() ? new Set(state.selectedDefects) : null);
+    if (prev && prev.zoneId === zone.id) { restoreZoneBase(base); return; }
+    state.zonePick = { base, zoneId: zone.id, name: zone.name };
+    state.selectedDefects = new Set(zone.recIds);
+    refreshSelectionViews({ keepZonePick: true });
+  }
+  function restoreZoneBase(base) {
+    state.zonePick = null;
+    state.selectedDefects = base ? new Set(base) : new Set();
+    refreshSelectionViews();
+  }
+  function dropZonePick() {
+    if (!state.zonePick) return false;
+    restoreZoneBase(state.zonePick.base);
+    return true;
+  }
+
+  function renderZonal() {
+    zonalSvg.innerHTML = '';
+    zonalList.innerHTML = '';
+    zoneRingsField.hidden = state.zoneScheme === 'sector';
+    zoneSectorsField.hidden = state.zoneScheme === 'ring';
+
+    if (state.zonePick) {
+      const n = state.selectedDefects.size;
+      zonalScopeNote.innerHTML = `Highlighting zone <strong>${escapeHtml(state.zonePick.name)}</strong> — ${n.toLocaleString()} defect${n === 1 ? '' : 's'} on the maps `
+        + '<button type="button" class="text-btn zone-pick-clear">Clear pick</button>';
+      zonalScopeNote.querySelector('.zone-pick-clear').addEventListener('click', dropZonePick);
+      zonalScopeNote.hidden = false;
+    } else {
+      updateScopeNote(zonalScopeNote);
+    }
+
+    if (!state.records.length) {
+      zonalEmptyState.hidden = false;
+      zonalSummary.hidden = true;
+      zonalKey.hidden = true;
+      return;
+    }
+    zonalEmptyState.hidden = true;
+
+    const data = computeZonalData();
+    const { ranked, totals, avgRate, grid } = data;
+    const rankBy = state.zoneRankBy;
+    const pickedId = state.zonePick ? state.zonePick.zoneId : null;
+    const worst = ranked.length && ranked[0].value > 0 ? ranked[0] : null;
+    const maxValue = ranked.length ? Math.max(...ranked.map((z) => z.value)) : 0;
+    const mmToPx = ZONAL_RADIUS_PX / grid.radiusMm;
+    const c = ZONAL_VIEWBOX / 2;
+
+    // Zones, shaded by how far above the wafer average they are (×avg), not
+    // by value ÷ max -- otherwise near-uniform zones would all look equally
+    // dark. ~1× avg is mid-tone; 2.5×+ is fully saturated.
+    for (const z of data.zones) {
+      if (!z.dies) continue;
+      const share = Math.min(1, Math.max(0, (z.ratio - 0.5) / 2));
+      const path = svgEl('path', {
+        class: 'zone-path' + (z === worst ? ' worst' : '') + (z.id === pickedId ? ' picked' : '') + (z.recIds.length ? '' : ' empty'),
+        d: zonePathD(z.r0 * mmToPx, z.r1 * mmToPx, z.a0, z.a1),
+        'fill-rule': 'evenodd',
+        fill: 'var(--sev-high)',
+        'fill-opacity': (0.08 + 0.8 * share).toFixed(3),
+      });
+      const tip = [
+        z.name || 'Whole wafer',
+        `Dies: ${z.dies} · with CQC: ${z.defDies} (${z.ratePct.toFixed(1)}%)`,
+        `CQCs: ${z.cqcs} · Defects: ${z.defects} (${z.per100.toFixed(1)} / 100 dies)`,
+        `${z.ratio.toFixed(2)}× wafer avg · z = ${z.z.toFixed(1)}`,
+        z.top ? `Top ${data.valueCol}: ${z.top.label} (${z.top.count})` : null,
+      ].filter(Boolean).join('\n');
+      path.addEventListener('mouseenter', (e) => showTooltip(e.clientX, e.clientY, tip));
+      path.addEventListener('mousemove', (e) => showTooltip(e.clientX, e.clientY, tip));
+      path.addEventListener('mouseleave', hideTooltip);
+      path.addEventListener('click', () => pickZone(z));
+      zonalSvg.appendChild(path);
+    }
+    // Re-draw the worst/picked outlines on top so neighbours don't cover them.
+    for (const z of data.zones) {
+      if (z !== worst && z.id !== pickedId) continue;
+      zonalSvg.appendChild(svgEl('path', {
+        class: 'zone-path ' + (z.id === pickedId ? 'picked' : 'worst'),
+        d: zonePathD(z.r0 * mmToPx, z.r1 * mmToPx, z.a0, z.a1),
+        'fill-rule': 'evenodd', fill: 'none', 'pointer-events': 'none',
+      }));
+    }
+
+    // Dies that have at least one CQC, as dots -- shows whether a zone's
+    // rate comes from a tight cluster or is spread across the zone.
+    for (const z of data.zones) {
+      for (const [cx, cy] of z.dieCenters) {
+        const a = displayAngleDeg(cx, cy) * Math.PI / 180;
+        const r = Math.hypot(cx, cy) * mmToPx;
+        zonalSvg.appendChild(svgEl('circle', {
+          class: 'zone-die-dot', cx: (c + r * Math.cos(a)).toFixed(2), cy: (c - r * Math.sin(a)).toFixed(2), r: 1.8,
+        }));
+      }
+    }
+
+    zonalSvg.appendChild(svgEl('circle', { class: 'zone-outline', cx: c, cy: c, r: ZONAL_RADIUS_PX }));
+    // Notch, placed where the wafer map shows it.
+    const na = displayAngleDeg(0, -1) * Math.PI / 180;
+    const nx = c + ZONAL_RADIUS_PX * Math.cos(na);
+    const ny = c - ZONAL_RADIUS_PX * Math.sin(na);
+    const ix = c + (ZONAL_RADIUS_PX - 10) * Math.cos(na);
+    const iy = c - (ZONAL_RADIUS_PX - 10) * Math.sin(na);
+    const px = -Math.sin(na) * 8;
+    const py = -Math.cos(na) * 8;
+    zonalSvg.appendChild(svgEl('path', {
+      class: 'zone-notch', d: `M ${nx + px} ${ny + py} L ${ix} ${iy} L ${nx - px} ${ny - py} Z`,
+    }));
+
+    // Value labels at each zone's middle. Full rings: all on the side
+    // opposite the notch. Ring segments run along the arc (kept upright),
+    // since the outer equal-area rings are too thin radially for
+    // horizontal text.
+    const awayFromNotch = (displayAngleDeg(0, -1) + 180) % 360;
+    for (const z of data.zones) {
+      if (!z.dies) continue;
+      const full = z.a1 - z.a0 >= 360;
+      const rMid = full && z.r0 === 0 ? 0 : (z.r0 + z.r1) / 2 * mmToPx;
+      const aMidDeg = full ? awayFromNotch : (z.a0 + z.a1) / 2;
+      const aMid = aMidDeg * Math.PI / 180;
+      const x = c + rMid * Math.cos(aMid);
+      const y = c - rMid * Math.sin(aMid);
+      let rot = 0;
+      if (!full && z.r0 > 0) {
+        rot = (((90 - aMidDeg) % 180) + 180) % 180;
+        if (rot > 90) rot -= 180;
+      }
+      const label = svgEl('text', {
+        class: 'zone-label', x: x.toFixed(2), y: y.toFixed(2),
+        'text-anchor': 'middle', 'dominant-baseline': 'central',
+        transform: rot ? `rotate(${rot.toFixed(1)} ${x.toFixed(2)} ${y.toFixed(2)})` : '',
+      });
+      label.textContent = formatZoneValue(z, rankBy);
+      zonalSvg.appendChild(label);
+    }
+
+    zonalKey.textContent = `Shading = ${ZONE_RANK_LABELS[rankBy]} vs. wafer average (darker = worse; ~1× = mid-tone) · red outline = most severe zone · dots = dies with a CQC`
+      + (data.offGrid ? ` · ${data.offGrid} defect${data.offGrid === 1 ? '' : 's'} on dies outside this wafer's grid not counted` : '');
+    zonalKey.hidden = false;
+
+    // Summary: which zone is the worst, by how much, and what's in it.
+    if (worst) {
+      const avgText = rankBy === 'rate'
+        ? `${(avgRate * 100).toFixed(1)}%`
+        : rankBy === 'density' ? `${(avgRate * 100).toFixed(1)} / 100 dies` : `${(avgRate * 100).toFixed(1)} per 100 dies`;
+      const sig = worst.z >= 2 ? 'statistically significant' : worst.z >= 1.5 ? 'borderline' : 'not significant — could be chance';
+      const topText = worst.top
+        ? ` Top <strong>${escapeHtml(data.valueCol)}</strong> there: <strong>${escapeHtml(worst.top.label)}</strong> (${worst.top.count} of ${worst.defects}, ${(worst.top.count / worst.defects * 100).toFixed(0)}%).`
+        : '';
+      zonalSummary.innerHTML = `Most severe zone: <strong>${escapeHtml(worst.name || 'Whole wafer')}</strong> — `
+        + `${formatZoneValue(worst, rankBy)} ${rankBy === 'rate' ? 'of its dies have a CQC' : ZONE_RANK_LABELS[rankBy]}, `
+        + `<strong>${worst.ratio.toFixed(2)}×</strong> the wafer average (${avgText}); z = ${worst.z.toFixed(1)} (${sig}).${topText}`
+        + `<span class="muted small">${totals.defects.toLocaleString()} defects · ${totals.cqcs.toLocaleString()} CQCs on ${totals.defDies.toLocaleString()} of ${totals.dies.toLocaleString()} dies, across ${ranked.length} zones.</span>`;
+      zonalSummary.hidden = false;
+    } else {
+      zonalSummary.hidden = true;
+    }
+
+    // Ranked list.
+    ranked.forEach((z, i) => {
+      const row = document.createElement('div');
+      row.className = 'pareto-row' + (z === worst ? ' worst' : '')
+        + (pickedId ? (z.id === pickedId ? ' picked' : ' unpicked') : '');
+      row.title = z.recIds.length ? 'Click to highlight this zone\'s defects on the maps and charts' : 'No defects in this zone';
+      row.addEventListener('click', () => pickZone(z));
+      const share = maxValue > 0 ? z.value / maxValue : 0;
+      row.innerHTML = `
+        <div class="pareto-row-head"><span>#${i + 1} ${escapeHtml(z.name || 'Whole wafer')}${zoneHeatTag(z)}</span><span>${formatZoneValue(z, rankBy)}</span></div>
+        <div class="pareto-row-sub"><span>${z.defDies}/${z.dies} dies · ${z.cqcs} CQC · ${z.defects} defects</span><span>${z.ratio.toFixed(2)}× avg · z ${z.z.toFixed(1)}</span></div>
+        ${z.top ? `<div class="pareto-row-sub"><span>Top ${escapeHtml(data.valueCol)}: ${escapeHtml(z.top.label)}</span><span>${z.top.count}/${z.defects}</span></div>` : ''}
+        <div class="zone-bar" style="width:${(share * 100).toFixed(1)}%;opacity:${(0.25 + 0.75 * share).toFixed(2)}"></div>
+      `;
+      zonalList.appendChild(row);
+    });
+  }
+
+  for (const [sel, key, parse] of [
+    [zoneSchemeSel, 'zoneScheme', String], [zoneRingsSel, 'zoneRings', Number],
+    [zoneSectorsSel, 'zoneSectors', Number], [zoneRankBySel, 'zoneRankBy', String],
+  ]) {
+    sel.addEventListener('change', () => {
+      state[key] = parse(sel.value);
+      // Zone ids change with the layout, so a picked zone no longer exists.
+      if (key !== 'zoneRankBy' && dropZonePick()) return;
+      renderZonal();
+    });
+  }
+
   /* ===================== Trend chart ===================== */
   const TREND_VIEWBOX_W = 640;
   const TREND_VIEWBOX_H = 380;
@@ -2257,6 +2675,7 @@
     renderWafer();
     updateDieSizeHint();
     if (state.records.length) renderDieDetail();
+    renderZonal();
     renderPareto();
     renderTrend();
   }
