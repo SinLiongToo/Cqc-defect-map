@@ -16,12 +16,14 @@ Everything runs in the browser — the file never leaves your machine.
 - Upload (or drag & drop) a defect file as **CSV, TSV, or Excel (.xlsx/.xls)**
   — comma, tab, semicolon or pipe delimited text files are auto-detected
 - **Sample test data**: no file handy? Click the flask icon next to the
-  "Defect File" heading to load ~300 generated mock defects (12" wafer,
+  "Defect File" heading to load ~330 generated mock defects (12" wafer,
   5mm x 5mm die — Wafer Setup is reset to match). The data has a few
   recognizable signatures layered over random particles — an edge-ring
   cluster and a scratch line on the wafer map, an in-die Void hotspot on
-  the die defect map, `defect_class`/`lot_id`/`tool` columns for the
-  Pareto chart, and `fab_date` (YYWW) / `test_date` columns for the Trend
+  the die defect map, `defect_class`/`lot_id`/`tool`/`tp_version` columns
+  for the Pareto chart (`tp_version` is the test program revision each CQC
+  was tested with — group `defect_class` by it to see TP_V1.1 over-calling
+  small Pattern Defects), and `fab_date` (YYWW) / `test_date` columns for the Trend
   chart — so every view can be tried out. It's generated in the browser
   and is identical on every load
 - **Export CSV**: the export icon (arrow out of a tray) beside the flask saves every

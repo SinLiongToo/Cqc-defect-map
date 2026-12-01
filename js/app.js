@@ -770,7 +770,10 @@
   // noise, so every view has something worth looking at without a real file:
   // an edge-ring cluster on the wafer map, a scratch line crossing several
   // dies, an in-die systematic hotspot on the die defect map, and a Void
-  // count that rises over the YYWW fab work weeks for the Trend chart.
+  // count that rises over the YYWW fab work weeks for the Trend chart, and a
+  // tp_version column (which test program revision tested each CQC) where
+  // TP_V1.1 over-calls Pattern Defect -- a test-program issue the Pareto
+  // chart exposes when grouped by tp_version.
   // Seeded PRNG keeps the data identical on every load.
   function generateSampleCsv() {
     let seed = 20251023;
@@ -780,6 +783,9 @@
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
+    // Separate stream for tp_version so adding it doesn't reshuffle the rest.
+    let tpSeed = 7349;
+    const tpRand = () => { tpSeed = (tpSeed * 16807) % 2147483647; return tpSeed / 2147483647; };
     const pick = (arr) => arr[Math.floor(rand() * arr.length)];
     const gauss = () => Math.sqrt(-2 * Math.log(rand() || 1e-9)) * Math.cos(2 * Math.PI * rand());
 
@@ -794,7 +800,14 @@
 
     // Wafer-level position (mm from wafer center) -> die index + die-local
     // GDS µm; positions landing in a scribe lane are nudged into the die.
-    function addDefect(wx, wy, defectClass, sizeUm, week) {
+    // TP rollout by test week: V1.0 -> V1.1 (from wk idx 4) -> V2.0 (from idx 8),
+    // with some lots still on the previous revision during each transition.
+    function tpVersionFor(weekIdx) {
+      if (weekIdx < 4) return 'TP_V1.0';
+      if (weekIdx < 8) return tpRand() < 0.25 ? 'TP_V1.0' : 'TP_V1.1';
+      return tpRand() < 0.2 ? 'TP_V1.1' : 'TP_V2.0';
+    }
+    function addDefect(wx, wy, defectClass, sizeUm, week, tpVersion) {
       const i = Math.round(wx / PITCH_MM);
       const j = Math.round(wy / PITCH_MM);
       const clampUm = (v) => Math.min(DIE_MM * 1000 - 20, Math.max(20, Math.round(v)));
@@ -808,7 +821,7 @@
       rows.push([
         `CQC-${cqcSeq++}`, i + CENTER_INDEX, j + CENTER_INDEX, gx, gy,
         defectClass, sizeUm.toFixed(1), LOTS[Math.min(LOTS.length - 1, Math.floor(weekIdx / 3))],
-        pick(TOOLS), wk, testDate,
+        pick(TOOLS), wk, testDate, tpVersion || tpVersionFor(weekIdx),
       ]);
     }
     const randomOnWafer = (maxR) => {
@@ -845,7 +858,14 @@
       }
     });
 
-    const header = ['CQC number', 'die_X', 'die_Y', 'GDS-X', 'GDS-Y', 'defect_class', 'defect_size_um', 'lot_id', 'tool', 'fab_date', 'test_date'];
+    // TP_V1.1 false calls: extra small Pattern Defects scattered at random,
+    // only on CQCs tested with that program (fixed again in TP_V2.0).
+    for (let n = 0; n < 30; n++) {
+      const [wx, wy] = randomOnWafer(140);
+      addDefect(wx, wy, 'Pattern Defect', 0.2 + rand() * 0.4, WEEKS[4 + Math.floor(rand() * 6)], 'TP_V1.1');
+    }
+
+    const header = ['CQC number', 'die_X', 'die_Y', 'GDS-X', 'GDS-Y', 'defect_class', 'defect_size_um', 'lot_id', 'tool', 'fab_date', 'test_date', 'tp_version'];
     return [header, ...rows].map((r) => r.join(',')).join('\n');
   }
 
