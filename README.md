@@ -26,6 +26,16 @@ Everything runs in the browser — the file never leaves your machine.
   small Pattern Defects), and `fab_date` (YYWW) / `test_date` columns for the Trend
   chart — so every view can be tried out. It's generated in the browser
   and is identical on every load
+- **Save as offline HTML (share)**: the `</>` file icon beside the export
+  icon saves the whole viewer as **one self-contained `.html` file** — the
+  loaded data, Wafer Setup, Pareto/Trend columns, zone settings, theme and
+  the current selection (e.g. a picked zone) are all embedded. Send it by
+  mail/Teams/USB: the recipient just double-clicks it — no install, no
+  server, **no internet needed** — and every map and chart stays fully
+  interactive (Export CSV works offline too). Named
+  `<file>_snapshot_<YYYYMMDD>.html`; a snapshot can itself be re-saved.
+  Loading a *different* file inside a snapshot needs internet once (the
+  CSV/XLSX parsers come from a CDN); the page says so instead of failing
 - **Export CSV**: the export icon (arrow out of a tray) beside the flask saves every
   loaded defect row as a UTF-8 CSV (original column headers, with a BOM so
   Excel shows non-ASCII text correctly), named
@@ -241,6 +251,9 @@ Everything runs in the browser — the file never leaves your machine.
    whose name contains "date". Both follow a selection made on the maps
    (e.g. Ctrl-drag around a cluster on the die defect map) — **Show all**
    above either chart returns to the full dataset.
+8. To share the result, click the `</>` file icon next to **Defect File**
+   — it downloads one `.html` file with the data and your current view
+   embedded; the recipient opens it by double-clicking, fully offline.
 
 ## File format
 
@@ -372,14 +385,18 @@ to see whether a pattern originated at the fab or downstream.
 
 ## Tech
 
-Plain HTML/CSS/JS, no build step. CSV/TSV parsing via
+Plain HTML/CSS/JS, no build step. The CSS lives inline in `index.html`
+(`<style id="appStyles">`) and `js/app.js` is one named function
+(`cqcDefectMapApp`) rather than an anonymous IIFE — both so **Save as
+offline HTML** can copy the page's styles and the app's own source
+(`Function.prototype.toString`) into the snapshot even when the page was
+opened straight from disk, where browsers block reading sibling files. CSV/TSV parsing via
 [PapaParse](https://www.papaparse.com/), XLSX parsing via
 [SheetJS](https://sheetjs.com/) (both via CDN). Wafer and die visuals are
 rendered as SVG for crisp, resolution-independent hover/click interaction.
 
 ```
-index.html
-css/style.css
+index.html        (markup + inline CSS)
 js/app.js
 sample-data/sample_defects.csv
 sample-data/sample_defects.xlsx

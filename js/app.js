@@ -1,5 +1,17 @@
-(() => {
+// A named function (not an anonymous IIFE) so "Save as offline HTML" can
+// copy the app's own source into the snapshot file via toString().
+function cqcDefectMapApp() {
   'use strict';
+
+  // The page's markup before any rendering, minus <script> tags -- the
+  // template a saved snapshot is built from. A snapshot carries its data in
+  // window.__CQC_EMBED__ and loads it on startup instead of an empty page.
+  const PRISTINE_BODY = (() => {
+    const clone = document.body.cloneNode(true);
+    clone.querySelectorAll('script').forEach((n) => n.remove());
+    return clone.innerHTML.trim();
+  })();
+  const EMBED = window.__CQC_EMBED__ || null;
 
   /* ===================== Constants ===================== */
   // Bumped by hand on each ship (see the "ship" skill) -- there's no build
@@ -532,6 +544,7 @@
     } else {
       csvEncodingNote.textContent = '';
     }
+    if (parserMissing('Papa')) return;
     Papa.parse(text, {
       header: true,
       skipEmptyLines: true,
@@ -550,6 +563,7 @@
   async function loadXlsxFile(file) {
     state.rawBytes = null;
     csvEncodingField.hidden = true;
+    if (parserMissing('XLSX')) return;
     const buffer = await readFileAsArrayBuffer(file);
     const workbook = XLSX.read(buffer, { type: 'array' });
     if (!workbook.SheetNames.length) {
@@ -668,6 +682,8 @@
 
     state.records = records;
     exportCsvBtn.disabled = false;
+    saveHtmlBtn.disabled = false;
+    state.lastParsed = { headers, rows }; // raw parsed rows, embedded by "Save as offline HTML"
     state.recordsById = new Map();
     state.defectsByDie = new Map();
     for (const rec of records) {
@@ -766,6 +782,7 @@
   csvInput.addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
+    if (parserMissing(/\.xlsx?$/i.test(file.name) ? 'XLSX' : 'Papa')) return;
     csvFileName.textContent = file.name;
     dropzoneLabel.textContent = 'Replace file';
     handleFileSelected(file);
@@ -780,6 +797,7 @@
   dropzone.addEventListener('drop', (e) => {
     const file = e.dataTransfer.files && e.dataTransfer.files[0];
     if (!file) return;
+    if (parserMissing(/\.xlsx?$/i.test(file.name) ? 'XLSX' : 'Papa')) return;
     csvInput.files = e.dataTransfer.files;
     csvFileName.textContent = file.name;
     dropzoneLabel.textContent = 'Replace file';
@@ -895,6 +913,7 @@
   }
 
   function loadSampleData() {
+    if (parserMissing('Papa')) return;
     // Reset wafer setup to the geometry the sample data was generated for.
     waferSizeSel.value = '12';
     dieSizeXInput.value = '5';
@@ -924,6 +943,7 @@
   // included), so a file -- XLSX, odd encoding, or the mock sample data --
   // can be shared as a plain CSV that re-loads cleanly into this app.
   const exportCsvBtn = el('exportCsvBtn');
+  const saveHtmlBtn = el('saveHtmlBtn');
   function exportCsv() {
     if (!state.records.length) return;
     const headers = state.paretoColumns;
@@ -933,8 +953,8 @@
     }));
     // UTF-8 BOM so Excel opens non-ASCII (e.g. Chinese) values correctly;
     // this app's own BOM detection reads it back fine.
-    const csv = '﻿' + Papa.unparse({ fields: headers, data: rows });
-    const base = (csvFileName.textContent || 'defects').replace(/\s*\(mock\)$/, '').replace(/\.[^.]+$/, '');
+    const csv = '﻿' + toCsv(headers, rows);
+    const base = sourceFileName().replace(/\s*\(mock\)$/, '').replace(/\.[^.]+$/, '');
     const now = new Date();
     const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -2670,6 +2690,154 @@
     }
   }
 
+
+  /* ===================== Save as offline HTML ===================== */
+  // Writes ONE self-contained .html file -- this page's markup and styles,
+  // the app's own source (via Function.prototype.toString, so it works even
+  // when this page was itself opened from disk, where fetch() of sibling
+  // files is blocked), plus the parsed data and current settings as JSON --
+  // that a recipient can double-click and use fully offline. The CDN parser
+  // scripts are kept as tags but aren't needed to view the embedded data.
+  const SNAPSHOT_INPUT_IDS = [
+    'waferSize', 'dieSizeX', 'dieSizeY', 'scribeLane', 'edgeExclusion', 'centerOffsetX', 'centerOffsetY',
+    'notchDir', 'gdsOffsetX', 'gdsOffsetY', 'dieRotation', 'gridLineColor',
+    'zoneScheme', 'zoneRings', 'zoneSectors', 'zoneRankBy',
+  ];
+  const SNAPSHOT_TAG = ' · offline snapshot saved ';
+
+  function sourceFileName() {
+    return (csvFileName.textContent || 'defects').split(SNAPSHOT_TAG)[0];
+  }
+
+  function saveOfflineHtml() {
+    if (!state.lastParsed) return;
+    const { headers, rows } = state.lastParsed;
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const savedAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const fileName = sourceFileName();
+    const inputs = {};
+    for (const id of SNAPSHOT_INPUT_IDS) inputs[id] = el(id).value;
+    const keepSelection = state.selectedDefects.size > 0 && !state.selectionAuto;
+    const embed = {
+      format: 1, appVersion: APP_VERSION, fileName, savedAt,
+      data: { headers, rows: rows.map((r) => headers.map((h) => (r[h] === undefined || r[h] === null ? '' : r[h]))) },
+      settings: {
+        theme: document.documentElement.getAttribute('data-theme') || 'dark',
+        inputs,
+        gdsCalibratedCenterXUm: state.gdsCalibratedCenterXUm,
+        gdsCalibratedCenterYUm: state.gdsCalibratedCenterYUm,
+        showCoordNumbers: state.showCoordNumbers,
+        paretoColumn: state.paretoColumn,
+        paretoGroupColumn: state.paretoGroupColumn,
+        trendColumn: state.trendColumn,
+        selection: keepSelection ? [...state.selectedDefects] : [],
+        paretoPick: keepSelection && state.paretoPick
+          ? { base: state.paretoPick.base ? [...state.paretoPick.base] : null, labels: [...state.paretoPick.labels] } : null,
+        zonePick: keepSelection && state.zonePick
+          ? { base: state.zonePick.base ? [...state.zonePick.base] : null, zoneId: state.zonePick.zoneId, name: state.zonePick.name } : null,
+      },
+    };
+    // Keep "</script>" and line separators from ending/breaking the inline
+    // script early: JSON-escape them inside the data, and escape the slash in
+    // any "</script" text inside the source (identical meaning in JS).
+    const json = JSON.stringify(embed)
+      .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+    const src = cqcDefectMapApp.toString().replace(/<\/(script)/gi, '<\\/$1');
+    const headLinks = [...document.querySelectorAll('link[rel="preconnect"], link[href*="fonts.googleapis"], link[rel="icon"]')]
+      .map((n) => n.outerHTML).join('\n');
+    const libScripts = [...document.querySelectorAll('script[src^="https://"]')].map((n) => n.outerHTML).join('\n');
+    const html = [
+      '<!DOCTYPE html>',
+      `<html lang="en" data-theme="${embed.settings.theme}">`,
+      '<head>',
+      '<meta charset="UTF-8" />',
+      '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+      `<title>${escapeHtml(`CQC Defect Map — ${fileName} (snapshot ${savedAt})`)}</title>`,
+      headLinks,
+      `<style id="appStyles">${el('appStyles').textContent}</style>`,
+      '</head>',
+      '<body>',
+      PRISTINE_BODY,
+      libScripts,
+      `<script>window.__CQC_EMBED__ = ${json};<\/script>`,
+      `<script>\n${src}\ncqcDefectMapApp();\n<\/script>`,
+      '</body>',
+      '</html>',
+      '',
+    ].join('\n');
+    const stamp = savedAt.slice(0, 10).replace(/-/g, '');
+    const base = fileName.replace(/\s*\(mock\)$/, '').replace(/\.[^.]+$/, '');
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${base}_snapshot_${stamp}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+  saveHtmlBtn.addEventListener('click', saveOfflineHtml);
+
+  // Startup path of a saved snapshot: restore settings, then feed the
+  // embedded rows through the normal parse so everything renders as usual.
+  function loadEmbedded(embed) {
+    const s = embed.settings || {};
+    for (const [id, value] of Object.entries(s.inputs || {})) {
+      const node = el(id);
+      if (node && value !== undefined && value !== null) node.value = value;
+    }
+    readInputs();
+    state.gridLineColor = gridLineColorInput.value;
+    state.showCoordNumbers = s.showCoordNumbers !== false;
+    toggleCoordNumbersBtn.setAttribute('aria-pressed', String(state.showCoordNumbers));
+    state.zoneScheme = zoneSchemeSel.value;
+    state.zoneRings = Number(zoneRingsSel.value);
+    state.zoneSectors = Number(zoneSectorsSel.value);
+    state.zoneRankBy = zoneRankBySel.value;
+    state.gdsCalibratedCenterXUm = s.gdsCalibratedCenterXUm ?? null;
+    state.gdsCalibratedCenterYUm = s.gdsCalibratedCenterYUm ?? null;
+    // Set before parsing: the column pickers keep a previous choice that
+    // still exists in the loaded headers.
+    state.paretoColumn = s.paretoColumn || null;
+    state.paretoGroupColumn = s.paretoGroupColumn || '';
+    state.trendColumn = s.trendColumn || null;
+    if (s.theme === 'dark' || s.theme === 'light') applyTheme(s.theme);
+
+    const headers = embed.data.headers;
+    const rows = embed.data.rows.map((arr) => Object.fromEntries(headers.map((h, i) => [h, arr[i]])));
+    csvEncodingField.hidden = true;
+    dropzoneLabel.textContent = 'Replace file';
+    csvFileName.textContent = `${embed.fileName}${SNAPSHOT_TAG}${embed.savedAt}`;
+    handleParsedCsv(rows, headers);
+
+    if (s.selection && s.selection.length) {
+      state.selectedDefects = new Set(s.selection.filter((id) => state.recordsById.has(id)));
+      state.paretoPick = s.paretoPick
+        ? { base: s.paretoPick.base ? new Set(s.paretoPick.base) : null, labels: new Set(s.paretoPick.labels) } : null;
+      state.zonePick = s.zonePick
+        ? { base: s.zonePick.base ? new Set(s.zonePick.base) : null, zoneId: s.zonePick.zoneId, name: s.zonePick.name } : null;
+      refreshSelectionViews({ keepParetoPick: true, keepZonePick: true });
+    }
+  }
+
+  // In a saved snapshot opened offline the CDN parsers didn't load; viewing
+  // the embedded data doesn't need them, only loading a different file does.
+  function parserMissing(name) {
+    if (typeof window[name] !== 'undefined') return false;
+    showCsvError('Loading a new file needs an internet connection the first time (the CSV/XLSX parser library could not be loaded). The data already in this page still works offline.');
+    return true;
+  }
+
+  // Minimal RFC 4180 CSV writer, so Export CSV also works offline.
+  function toCsv(headers, rows) {
+    const cell = (v) => {
+      const str = v === null || v === undefined ? '' : String(v);
+      return /[",\r\n]/.test(str) || /^\s|\s$/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+    return [headers, ...rows].map((r) => r.map(cell).join(',')).join('\r\n');
+  }
+
   /* ===================== Render orchestration ===================== */
   function render() {
     renderWafer();
@@ -2683,5 +2851,7 @@
   /* ===================== Init ===================== */
   appVersionInfo.textContent = `Version ${APP_VERSION} · Updated ${APP_UPDATED}`;
   initTheme();
-  render();
-})();
+  if (EMBED && EMBED.data) loadEmbedded(EMBED);
+  else render();
+}
+cqcDefectMapApp();
