@@ -2763,6 +2763,7 @@ function cqcDefectMapApp() {
       '<head>',
       '<meta charset="UTF-8" />',
       '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+      '<meta name="author" content="Masa Tu" />',
       `<title>${escapeHtml(`CQC Defect Map — ${fileName} (snapshot ${savedAt})`)}</title>`,
       headLinks,
       `<style id="appStyles">${el('appStyles').textContent}</style>`,

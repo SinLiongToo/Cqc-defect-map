@@ -119,6 +119,7 @@ const out = [
   '<head>',
   '<meta charset="UTF-8" />',
   '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+  '<meta name="author" content="Masa Tu" />',
   `<title>${title}</title>`,
   icon,
   `<style id="appStyles">${minifyCss(styleMatch[1])}</style>`,

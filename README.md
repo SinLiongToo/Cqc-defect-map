@@ -1,5 +1,7 @@
 # CQC Defect Map
 
+Created by Masa Tu, 2026.1.15
+
 A small, static, client-side tool for visualizing semiconductor wafer defect
 data from a CSV/TSV/XLSX file: a full wafer die map with defect
 highlighting, side by side with a composite die defect map plotting every
@@ -33,9 +35,16 @@ Everything runs in the browser — the file never leaves your machine.
   mail/Teams/USB: the recipient just double-clicks it — no install, no
   server, **no internet needed** — and every map and chart stays fully
   interactive (Export CSV works offline too). Named
-  `<file>_snapshot_<YYYYMMDD>.html`; a snapshot can itself be re-saved.
-  Loading a *different* file inside a snapshot needs internet once (the
-  CSV/XLSX parsers come from a CDN); the page says so instead of failing
+  `<file>_snapshot_<YYYYMMDD>.html`.
+  A snapshot is the **full, reusable tool with the data pre-loaded**, not
+  just a static report: the recipient can change any setting, drop in a
+  *new* CSV/XLSX to replace the data, and save their own snapshot again.
+  Whether loading a new file works offline depends on where the snapshot
+  was saved from: from the [standalone build](#standalone-build-share-one-file-no-link)
+  the parsers are inlined, so it **works fully offline**; from the dev page
+  (`index.html`) the parsers come from a CDN, so loading a new file needs
+  internet once (the page says so instead of failing; the embedded data
+  keeps working). For files you send out, save from the standalone build
 - **Export CSV**: the export icon (arrow out of a tray) beside the flask saves every
   loaded defect row as a UTF-8 CSV (original column headers, with a BOM so
   Excel shows non-ASCII text correctly), named
