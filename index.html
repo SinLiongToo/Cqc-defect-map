@@ -289,6 +289,20 @@ code { font-family: var(--font-mono); }
   border-radius: 8px; padding: 6px 8px; font-family: var(--font-mono); font-size: 12px; outline: none;
 }
 .calib-input:focus { border-color: var(--accent); }
+/* The global select, input[type="number"] rule (width: 100%) is more specific
+   than .calib-input alone and was stretching the toolbar inputs. */
+input.calib-input { width: 70px; padding: 6px 8px; font-size: 12px; }
+select.calib-input { padding: 6px 8px; font-size: 12px; }
+.die-image-bar { flex-basis: 100%; display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.die-image-btn { display: inline-flex; align-items: center; gap: 6px; }
+.die-image-btn:hover { color: var(--accent); border-color: var(--accent); }
+.die-image-controls { display: contents; }
+.die-image-controls[hidden] { display: none; }
+.die-image-range { width: 90px; accent-color: var(--accent); }
+.die-image-status { flex-basis: 100%; margin: 0; color: var(--text-muted); }
+.die-image-status.warn { color: var(--warning); }
+.die-bg-image { pointer-events: none; }
+.die-svg-wrap.image-dragover #dieSvg { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .calib-select { width: auto; min-width: 68px; cursor: pointer; }
 .calib-color {
   width: 32px; height: 30px; padding: 2px; border: 1px solid var(--border);
@@ -655,6 +669,40 @@ code { font-family: var(--font-mono); }
           <button type="button" class="icon-btn small-icon-btn" id="toggleCoordNumbersBtn" title="Show/hide coordinate numbers" aria-label="Show/hide coordinate numbers" aria-pressed="true">
             <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M3 5h2v2H3V5Zm4 0h14v2H7V5ZM3 11h2v2H3v-2Zm4 0h14v2H7v-2ZM3 17h2v2H3v-2Zm4 0h14v2H7v-2Z"/></svg>
           </button>
+          <!-- Background image (die layout / GDS screenshot) placed in GDS
+               coordinates under the defect dots. -->
+          <div class="die-image-bar" id="dieImageBar">
+            <button type="button" class="text-btn die-image-btn" id="dieImageBtn" title="Upload a die layout / GDS image as the background (or drop it on the map)">
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v10.6l3.3-3.3a1 1 0 0 1 1.4 0l2.3 2.3 4.3-4.3a1 1 0 0 1 1.4 0L19 11.6V5H5Zm4 1.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z"/></svg>
+              <span id="dieImageBtnLabel">Background image</span>
+            </button>
+            <input type="file" id="dieImageInput" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml" hidden />
+            <span class="die-image-controls" id="dieImageControls" hidden>
+              <label class="gds-calibration" title="Background image opacity">
+                <span class="muted small">Opacity</span>
+                <input type="range" id="dieImageOpacity" min="10" max="100" step="5" value="70" class="die-image-range" aria-label="Background image opacity" />
+              </label>
+              <label class="gds-calibration" title="Detect the image's plain-colored margins and fit only the content (the die) to the GDS box">
+                <input type="checkbox" id="dieImageTrim" checked />
+                <span class="muted small">Auto-trim margins</span>
+              </label>
+              <button type="button" class="text-btn" id="dieImageFitBtn" title="Fit the image (its trimmed content) exactly onto the die outline">Fit to die</button>
+              <span class="gds-calibration" title="GDS-X (µm) of the image content's left and right edges">
+                <span class="muted small">Image X (µm)</span>
+                <input type="number" id="dieImageX0" class="calib-input" step="1" aria-label="Image left edge GDS-X (µm)" />
+                <input type="number" id="dieImageX1" class="calib-input" step="1" aria-label="Image right edge GDS-X (µm)" />
+              </span>
+              <span class="gds-calibration" title="GDS-Y (µm) of the image content's bottom and top edges">
+                <span class="muted small">Image Y (µm)</span>
+                <input type="number" id="dieImageY0" class="calib-input" step="1" aria-label="Image bottom edge GDS-Y (µm)" />
+                <input type="number" id="dieImageY1" class="calib-input" step="1" aria-label="Image top edge GDS-Y (µm)" />
+              </span>
+              <button type="button" class="icon-btn small-icon-btn" id="dieImageRemoveBtn" title="Remove background image" aria-label="Remove background image">
+                <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M6.4 4.98 12 10.59l5.6-5.6 1.4 1.4-5.6 5.6 5.6 5.6-1.4 1.4-5.6-5.6-5.6 5.6-1.4-1.4 5.6-5.6-5.6-5.6z"/></svg>
+              </button>
+            </span>
+            <p class="small die-image-status" id="dieImageStatus" hidden></p>
+          </div>
         </div>
         <div class="die-stage" id="dieStage">
           <div class="die-svg-wrap" id="dieSvgWrap">
@@ -806,6 +854,7 @@ code { font-family: var(--font-mono); }
           <li><strong>Share offline:</strong> the <strong>&lt;/&gt; file icon</strong> next to <strong>Defect File</strong> saves the whole viewer — with the loaded data, Wafer Setup, chart/zone choices, theme and current selection — as <em>one</em> <code>.html</code> file. Send it to anyone: they just double-click it, no install and no internet needed, and every map and chart stays interactive. (Loading a <em>different</em> file inside a saved snapshot needs internet once, for the CSV/XLSX parser.)</li>
           <li>Set <strong>Wafer Size</strong>, <strong>Die Size</strong>, and <strong>Notch Direction</strong> to match your data — before or after uploading, both work.</li>
           <li>Hover a die on the wafer map for its coordinate. Clicking a wafer die highlights its <em>entire</em> set of defects; clicking a dot on the die defect map highlights just that <em>one</em> defect. Ctrl/Cmd/Shift-click, or -drag a box, on either map to add more to the selection; click empty space to clear it.</li>
+          <li><strong>Die layout background:</strong> on the Die Defect Map, click <strong>Background image</strong> (or drop an image on the map) to put a die layout / GDS screenshot behind the defect dots. It is placed in GDS coordinates automatically: plain-colored margins around the die are detected and trimmed (<strong>Auto-trim margins</strong>), and the remaining content is fitted exactly onto the die outline, so GDS-X/Y = 0 is the image's lower-left corner and Die Size its upper-right. If the image covers a different area, type its edges in <strong>Image X / Image Y</strong> (µm); <strong>Fit to die</strong> goes back to automatic. A warning appears if the image's shape doesn't match the die (it would be stretched). It rotates with the map and is kept in saved offline HTML files.</li>
           <li>Use <strong>Wafer Center</strong> and <strong>GDS Origin Offset</strong> (with their auto-calibrate icons) if the map doesn't line up with your data.</li>
           <li>Every plot (wafer map, die defect map, zonal analysis, Pareto chart, Trend chart) has a full-view icon in its header to inspect it at a larger size in a modal.</li>
           <li>The <strong>Column</strong>, <strong>Group by</strong>, and <strong>Date column</strong> pickers are type-to-search — click one and start typing to filter instead of scrolling through every column in a wide file; arrow keys + Enter to confirm, Escape to cancel.</li>

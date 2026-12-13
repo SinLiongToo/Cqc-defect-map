@@ -98,6 +98,10 @@ function cqcDefectMapApp() {
     // same idea as paretoPick -- base is what the zonal analysis summarized
     // before the click, so it doesn't collapse to the picked zone alone.
     zonePick: null,
+    // Die layout background: { src (data URL), name, natW, natH, trim {l,t,r,b}
+    // content box as image fractions, autoTrim, opacity, fit 'die'|'custom',
+    // extent {x0,x1,y0,y1} GDS µm of the content box when fit = 'custom' }.
+    dieImage: null,
   };
 
   function dieKey(x, y) { return `${x},${y}`; }
@@ -196,6 +200,19 @@ function cqcDefectMapApp() {
   const dieStage = el('dieStage');
   const dieToolbar = el('dieToolbar');
   const toggleCoordNumbersBtn = el('toggleCoordNumbersBtn');
+  const dieImageBtn = el('dieImageBtn');
+  const dieImageBtnLabel = el('dieImageBtnLabel');
+  const dieImageInput = el('dieImageInput');
+  const dieImageControls = el('dieImageControls');
+  const dieImageOpacity = el('dieImageOpacity');
+  const dieImageTrim = el('dieImageTrim');
+  const dieImageFitBtn = el('dieImageFitBtn');
+  const dieImageRemoveBtn = el('dieImageRemoveBtn');
+  const dieImageStatus = el('dieImageStatus');
+  const dieImageX0 = el('dieImageX0');
+  const dieImageX1 = el('dieImageX1');
+  const dieImageY0 = el('dieImageY0');
+  const dieImageY1 = el('dieImageY1');
   const fullViewBtn = el('fullViewBtn');
   const fullViewModal = el('fullViewModal');
   const fullViewBody = el('fullViewBody');
@@ -1491,6 +1508,12 @@ function cqcDefectMapApp() {
       halfWidthUm = Math.max(halfWidthUm, Math.abs(rec.gdsXUm - assumedCenterXUm));
       halfHeightUm = Math.max(halfHeightUm, Math.abs(rec.gdsYUm - assumedCenterYUm));
     }
+    // A background image placed at typed GDS edges must fit in view too.
+    const imageExtent = dieImageContentExtent(assumedCenterXUm, assumedCenterYUm, dieHalfWidthUm, dieHalfHeightUm);
+    if (imageExtent && state.dieImage.fit === 'custom') {
+      halfWidthUm = Math.max(halfWidthUm, Math.abs(imageExtent.x0 - assumedCenterXUm), Math.abs(imageExtent.x1 - assumedCenterXUm));
+      halfHeightUm = Math.max(halfHeightUm, Math.abs(imageExtent.y0 - assumedCenterYUm), Math.abs(imageExtent.y1 - assumedCenterYUm));
+    }
     const mmToPx = usableHalf / Math.max(halfWidthUm, halfHeightUm) * 1000;
 
     // Die outline is drawn at its true (possibly smaller) size in this scale,
@@ -1501,6 +1524,14 @@ function cqcDefectMapApp() {
       class: 'die-outline',
       x: centerPx - dieW / 2, y: centerPx - dieH / 2, width: dieW, height: dieH,
     }));
+    // Layout background: above the die outline's fill, under grid and dots.
+    if (imageExtent) {
+      const pxPerUmImg = mmToPx / 1000;
+      drawDieImage(group, imageExtent,
+        (xUm) => centerPx + (xUm - assumedCenterXUm) * pxPerUmImg,
+        (yUm) => centerPx - (yUm - assumedCenterYUm) * pxPerUmImg,
+        pxPerUmImg);
+    }
 
     // Ruler: grid lines + tick marks + um labels along both axes, spaced at a
     // "nice" round interval, covering the full plotted extent (not just the
@@ -2691,6 +2722,277 @@ function cqcDefectMapApp() {
   }
 
 
+
+  /* ===================== Die layout background image ===================== */
+  // A die layout / GDS screenshot drawn under the defect dots, placed in GDS
+  // coordinates. "Auto-fit": the image's plain-colored margins (a screenshot
+  // usually has some) are detected, and the remaining content box is mapped
+  // exactly onto the die outline -- the same GDS box the dots are drawn
+  // against -- so the layout lines up with no manual work. If the image
+  // covers some other area, its content box's GDS edges can be typed in.
+  const DIE_IMAGE_MAX_PX = 4096; // longer side; bigger uploads are downscaled to keep snapshots sane
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error || new Error('Could not read the image file.'));
+      reader.readAsDataURL(file);
+    });
+  }
+  function loadImageElement(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('This file could not be opened as an image.'));
+      img.src = src;
+    });
+  }
+
+  // Bounding box of the image's content, as fractions of its width/height
+  // ({l, t, r, b}; t/b measured from the top). Background = the color the
+  // corners agree on (or transparency); a column/row only counts as content
+  // if more than 1% of its pixels differ, so stray specks/text in the margin
+  // don't stop the trim. Returns the full image if nothing clear is found.
+  function detectContentBox(img, w, h) {
+    const full = { l: 0, t: 0, r: 1, b: 1 };
+    try {
+      const scale = Math.min(1, 600 / Math.max(w, h));
+      const cw = Math.max(1, Math.round(w * scale));
+      const ch = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = cw; canvas.height = ch;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, cw, ch);
+      const data = ctx.getImageData(0, 0, cw, ch).data;
+      const px = (x, y) => { const i = (y * cw + x) * 4; return [data[i], data[i + 1], data[i + 2], data[i + 3]]; };
+      const corners = [px(0, 0), px(cw - 1, 0), px(0, ch - 1), px(cw - 1, ch - 1)];
+      const transparentBg = corners.filter((c) => c[3] < 16).length >= 2;
+      const close = (a, c) => Math.max(Math.abs(a[0] - c[0]), Math.abs(a[1] - c[1]), Math.abs(a[2] - c[2])) <= 24;
+      // Background color: the corner most other corners agree with.
+      let bg = corners[0];
+      let bestVotes = -1;
+      for (const c of corners) {
+        const votes = corners.filter((o) => close(o, c)).length;
+        if (votes > bestVotes) { bestVotes = votes; bg = c; }
+      }
+      if (!transparentBg && bestVotes < 2) return full; // corners disagree: no uniform margin
+      const isContent = (i) => (transparentBg
+        ? data[i + 3] >= 16
+        : data[i + 3] >= 16 && Math.max(Math.abs(data[i] - bg[0]), Math.abs(data[i + 1] - bg[1]), Math.abs(data[i + 2] - bg[2])) > 32);
+      const colCount = new Uint32Array(cw);
+      const rowCount = new Uint32Array(ch);
+      for (let y = 0; y < ch; y++) {
+        for (let x = 0; x < cw; x++) {
+          if (isContent((y * cw + x) * 4)) { colCount[x]++; rowCount[y]++; }
+        }
+      }
+      // Keep only the biggest connected band of content rows/columns, so a
+      // caption, legend or scale bar sitting in the margin (separated from
+      // the die by blank space) isn't counted as part of the die.
+      const mainRun = (counts, minCount) => {
+        const n = counts.length;
+        const maxGap = Math.max(2, Math.round(n * 0.01));
+        let best = null;
+        let cur = null;
+        let gap = 0;
+        for (let i = 0; i < n; i++) {
+          if (counts[i] >= minCount) {
+            if (!cur) cur = { start: i, end: i, mass: 0 };
+            cur.end = i; cur.mass += counts[i]; gap = 0;
+          } else if (cur && ++gap > maxGap) {
+            if (!best || cur.mass > best.mass) best = cur;
+            cur = null; gap = 0;
+          }
+        }
+        if (cur && (!best || cur.mass > best.mass)) best = cur;
+        return best;
+      };
+      const cols = mainRun(colCount, Math.max(1, ch * 0.01));
+      const rows = mainRun(rowCount, Math.max(1, cw * 0.01));
+      if (!cols || !rows) return full;
+      const l = cols.start; const r = cols.end; const t = rows.start; const b = rows.end;
+      if (l >= r || t >= b) return full;
+      const box = { l: l / cw, t: t / ch, r: (r + 1) / cw, b: (b + 1) / ch };
+      // Too small a margin to matter, or a suspiciously tiny "content" box.
+      if (box.l < 0.005 && box.t < 0.005 && box.r > 0.995 && box.b > 0.995) return full;
+      if ((box.r - box.l) < 0.1 || (box.b - box.t) < 0.1) return full;
+      return box;
+    } catch (e) {
+      return full; // e.g. a canvas that can't be read back -- just use the whole image
+    }
+  }
+
+  async function loadDieImage(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type)) {
+      setDieImageStatus(`"${file.name}" isn't an image file (PNG, JPG, GIF, WebP, BMP or SVG).`, true);
+      return;
+    }
+    try {
+      let src = await readFileAsDataUrl(file);
+      let img = await loadImageElement(src);
+      let w = img.naturalWidth || 1000;
+      let h = img.naturalHeight || 1000;
+      const longSide = Math.max(w, h);
+      if (longSide > DIE_IMAGE_MAX_PX) {
+        const k = DIE_IMAGE_MAX_PX / longSide;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        src = canvas.toDataURL(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.92);
+        img = await loadImageElement(src);
+        w = canvas.width; h = canvas.height;
+      }
+      state.dieImage = {
+        src, name: file.name, natW: w, natH: h,
+        trim: detectContentBox(img, w, h),
+        autoTrim: dieImageTrim.checked,
+        opacity: Number(dieImageOpacity.value) / 100,
+        fit: 'die', extent: null,
+      };
+      syncDieImageControls();
+      if (state.records.length) renderDieDetail();
+      else setDieImageStatus(`${file.name} loaded — it will appear once a defect file is loaded.`, false);
+    } catch (err) {
+      setDieImageStatus(err.message || 'Could not load the image.', true);
+    }
+  }
+
+  function setDieImageStatus(text, warn) {
+    dieImageStatus.textContent = text;
+    dieImageStatus.classList.toggle('warn', !!warn);
+    dieImageStatus.hidden = !text;
+  }
+
+  function syncDieImageControls() {
+    const img = state.dieImage;
+    dieImageControls.hidden = !img;
+    dieImageBtnLabel.textContent = img ? 'Replace image' : 'Background image';
+    if (!img) { setDieImageStatus('', false); return; }
+    dieImageOpacity.value = Math.round(img.opacity * 100);
+    dieImageTrim.checked = img.autoTrim;
+  }
+
+  // The GDS box (µm) the image's content is mapped onto: the die outline
+  // as currently drawn (fit = 'die'), or the user's typed edges.
+  function dieImageContentExtent(centerXUm, centerYUm, halfWUm, halfHUm) {
+    const img = state.dieImage;
+    if (!img) return null;
+    if (img.fit === 'custom' && img.extent) return img.extent;
+    return { x0: centerXUm - halfWUm, x1: centerXUm + halfWUm, y0: centerYUm - halfHUm, y1: centerYUm + halfHUm };
+  }
+
+  // Appends the <image> (inside the rotating group, so it turns with the
+  // map) and refreshes the extent fields + status line.
+  function drawDieImage(group, ext, toPx, toPy, pxPerUm) {
+    const img = state.dieImage;
+    const box = img.autoTrim ? img.trim : { l: 0, t: 0, r: 1, b: 1 };
+    // Content box -> GDS extent; the trimmed margins extend past it in
+    // proportion, so the whole picture is drawn and only its content lines up.
+    const fullWUm = (ext.x1 - ext.x0) / (box.r - box.l);
+    const fullHUm = (ext.y1 - ext.y0) / (box.b - box.t);
+    const leftUm = ext.x0 - box.l * fullWUm;
+    const topUm = ext.y1 + box.t * fullHUm;
+    const imageNode = svgEl('image', {
+      class: 'die-bg-image', href: img.src,
+      x: toPx(leftUm), y: toPy(topUm), width: fullWUm * pxPerUm, height: fullHUm * pxPerUm,
+      preserveAspectRatio: 'none', opacity: img.opacity,
+    });
+    // Trimmed margins aren't part of the die -- clip them away so only the
+    // layout itself shows (both live in the rotating group, so the clip
+    // rotates with it).
+    if (img.autoTrim) {
+      const clip = svgEl('clipPath', { id: 'dieBgImageClip' });
+      clip.appendChild(svgEl('rect', {
+        x: toPx(ext.x0), y: toPy(ext.y1), width: (ext.x1 - ext.x0) * pxPerUm, height: (ext.y1 - ext.y0) * pxPerUm,
+      }));
+      group.appendChild(clip);
+      imageNode.setAttribute('clip-path', 'url(#dieBgImageClip)');
+    }
+    group.appendChild(imageNode);
+
+    for (const [input, v] of [[dieImageX0, ext.x0], [dieImageX1, ext.x1], [dieImageY0, ext.y0], [dieImageY1, ext.y1]]) {
+      if (document.activeElement !== input) input.value = Math.round(v);
+    }
+    const contentW = img.natW * (box.r - box.l);
+    const contentH = img.natH * (box.b - box.t);
+    const imageAspect = contentW / contentH;
+    const gdsAspect = (ext.x1 - ext.x0) / (ext.y1 - ext.y0);
+    const mismatch = Math.abs(imageAspect / gdsAspect - 1);
+    const trimmed = img.autoTrim && (box.l > 0 || box.t > 0 || box.r < 1 || box.b < 1);
+    let text = `${img.name} · ${img.natW}×${img.natH}px`
+      + (trimmed ? ` · margins trimmed → content ${Math.round(contentW)}×${Math.round(contentH)}px` : ' · whole image used')
+      + (img.fit === 'custom' ? ' · placed at the typed GDS edges' : ' · fitted to the die outline')
+      + ` · ${(pxPerUm > 0 ? (ext.x1 - ext.x0) / contentW : 0).toFixed(2)} µm/px`;
+    let warn = false;
+    if (mismatch > 0.03) {
+      warn = true;
+      text += ` — ⚠ image shape ${imageAspect.toFixed(3)} vs GDS box ${gdsAspect.toFixed(3)} (${(mismatch * 100).toFixed(0)}% off): it is being stretched. `
+        + (img.autoTrim ? 'Check Die Size, or turn off Auto-trim if the margins are part of the die.' : 'Check Die Size, or turn on Auto-trim to cut the margins.');
+    }
+    setDieImageStatus(text, warn);
+  }
+
+  dieImageBtn.addEventListener('click', () => dieImageInput.click());
+  dieImageInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    dieImageInput.value = ''; // allow re-picking the same file
+    loadDieImage(file);
+  });
+  dieImageOpacity.addEventListener('input', () => {
+    if (!state.dieImage) return;
+    state.dieImage.opacity = Number(dieImageOpacity.value) / 100;
+    const node = dieSvg.querySelector('.die-bg-image');
+    if (node) node.setAttribute('opacity', state.dieImage.opacity);
+  });
+  dieImageTrim.addEventListener('change', () => {
+    if (!state.dieImage) return;
+    state.dieImage.autoTrim = dieImageTrim.checked;
+    renderDieDetail();
+  });
+  dieImageFitBtn.addEventListener('click', () => {
+    if (!state.dieImage) return;
+    state.dieImage.fit = 'die';
+    state.dieImage.extent = null;
+    renderDieDetail();
+  });
+  for (const input of [dieImageX0, dieImageX1, dieImageY0, dieImageY1]) {
+    input.addEventListener('change', () => {
+      if (!state.dieImage) return;
+      const ext = {
+        x0: Number(dieImageX0.value), x1: Number(dieImageX1.value),
+        y0: Number(dieImageY0.value), y1: Number(dieImageY1.value),
+      };
+      if (![ext.x0, ext.x1, ext.y0, ext.y1].every(Number.isFinite) || ext.x1 <= ext.x0 || ext.y1 <= ext.y0) {
+        setDieImageStatus('Image X/Y: the right edge must be greater than the left, and the top greater than the bottom.', true);
+        return;
+      }
+      state.dieImage.fit = 'custom';
+      state.dieImage.extent = ext;
+      renderDieDetail();
+    });
+  }
+  dieImageRemoveBtn.addEventListener('click', () => {
+    state.dieImage = null;
+    syncDieImageControls();
+    if (state.records.length) renderDieDetail();
+  });
+  // Drop an image straight onto the die map.
+  dieSvgWrap.addEventListener('dragover', (e) => {
+    if (![...(e.dataTransfer.items || [])].some((it) => it.kind === 'file' && /^image\//.test(it.type))) return;
+    e.preventDefault();
+    dieSvgWrap.classList.add('image-dragover');
+  });
+  dieSvgWrap.addEventListener('dragleave', () => dieSvgWrap.classList.remove('image-dragover'));
+  dieSvgWrap.addEventListener('drop', (e) => {
+    dieSvgWrap.classList.remove('image-dragover');
+    const file = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file || !/^image\//.test(file.type)) return;
+    e.preventDefault();
+    loadDieImage(file);
+  });
+
   /* ===================== Save as offline HTML ===================== */
   // Writes ONE self-contained .html file -- this page's markup and styles,
   // the app's own source (via Function.prototype.toString, so it works even
@@ -2728,6 +3030,7 @@ function cqcDefectMapApp() {
         gdsCalibratedCenterXUm: state.gdsCalibratedCenterXUm,
         gdsCalibratedCenterYUm: state.gdsCalibratedCenterYUm,
         showCoordNumbers: state.showCoordNumbers,
+        dieImage: state.dieImage,
         paretoColumn: state.paretoColumn,
         paretoGroupColumn: state.paretoGroupColumn,
         trendColumn: state.trendColumn,
@@ -2806,6 +3109,8 @@ function cqcDefectMapApp() {
     state.zoneRings = Number(zoneRingsSel.value);
     state.zoneSectors = Number(zoneSectorsSel.value);
     state.zoneRankBy = zoneRankBySel.value;
+    state.dieImage = s.dieImage && s.dieImage.src ? s.dieImage : null;
+    syncDieImageControls();
     state.gdsCalibratedCenterXUm = s.gdsCalibratedCenterXUm ?? null;
     state.gdsCalibratedCenterYUm = s.gdsCalibratedCenterYUm ?? null;
     // Set before parsing: the column pickers keep a previous choice that

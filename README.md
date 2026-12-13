@@ -126,6 +126,25 @@ Everything runs in the browser — the file never leaves your machine.
   instead of scrolling through every column in a wide file. Arrow keys move
   the highlight, Enter confirms, Escape cancels back to the current
   selection.
+- **Die layout background image (auto-fitted to GDS)**: on the die defect
+  map, click **Background image** (or drop an image on the map) to put a
+  die layout / GDS screenshot (PNG, JPG, GIF, WebP, BMP, SVG) behind the
+  defect dots. It's placed in GDS coordinates automatically:
+  **Auto-trim margins** finds the die in the picture — the corners' plain
+  background color (or transparency) is treated as margin, and only the
+  largest connected block of content is kept, so a caption, legend or scale
+  bar sitting in the margin is ignored — then that content box is mapped
+  exactly onto the die outline (GDS 0,0 = lower-left, Die Size =
+  upper-right) and the trimmed margins are clipped away. The status line
+  shows the detected content size and the resulting µm/px scale, and warns
+  if the image's shape differs from the die's by more than 3% (it would be
+  stretched — usually a wrong Die Size, or margins that are really part of
+  the die). If the image covers some other area, type the GDS edges of its
+  content in **Image X / Image Y (µm)**; **Fit to die** returns to the
+  automatic fit. **Opacity** adjusts it, ✕ removes it. The image rotates
+  with the map, never blocks clicking/box-selecting dots, follows the GDS
+  Origin Offset, and is saved inside offline HTML snapshots (uploads over
+  4096 px on the long side are downscaled to keep snapshots manageable)
 - **Zonal analysis (radial / zonal map)**: a full-width card below the two
   maps that answers "which part of the wafer is worst?". **Zones** picks the
   layout — **Radial rings** (3–5 equal-area rings, Center → Edge, so each
@@ -247,23 +266,26 @@ Everything runs in the browser — the file never leaves your machine.
    highlight just that one defect. Ctrl/Cmd/Shift-click (or -drag a box) on
    either map adds more to the selection instead of replacing it; click
    empty space to clear the whole selection.
-5. Click the full-view icon in any plot's header (wafer map, die defect
+5. Optionally, on the die defect map, click **Background image** and pick a
+   die layout / GDS screenshot — margins are trimmed and the die is fitted
+   onto the GDS coordinates automatically, so defects show on the layout.
+6. Click the full-view icon in any plot's header (wafer map, die defect
    map, zonal analysis, Pareto chart, Trend chart) to inspect it at a larger size, or the
    help icon in the top bar for a walkthrough and the file format reference
    at any time.
-6. Below the maps, the **Zonal Analysis** card names the most severe
+7. Below the maps, the **Zonal Analysis** card names the most severe
    wafer zone (radial rings and/or angular sectors) and how far above the
    wafer average it is; click a zone to narrow the maps and charts to it.
-7. Scroll down to the **Pareto Chart** and pick any column from the
+8. Scroll down to the **Pareto Chart** and pick any column from the
    dropdown to see which of its values dominate across every loaded defect;
    the **Trend Chart** beside it does the same over time, for any column
    whose name contains "date". Both follow a selection made on the maps
    (e.g. Ctrl-drag around a cluster on the die defect map) — **Show all**
    above either chart returns to the full dataset.
-8. To share the result, click the `</>` file icon next to **Defect File**
+9. To share the result, click the `</>` file icon next to **Defect File**
    — it downloads one `.html` file with the data and your current view
    embedded; the recipient opens it by double-clicking, fully offline.
-9. To give someone the **tool itself** (empty, ready for their own files)
+10. To give someone the **tool itself** (empty, ready for their own files)
    without a GitHub link or readable source, run `npm run build` and send
    `dist/CQC_Defect_Map_<version>.html` — see
    [Standalone build](#standalone-build-share-one-file-no-link).
