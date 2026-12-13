@@ -254,6 +254,10 @@ Everything runs in the browser — the file never leaves your machine.
 8. To share the result, click the `</>` file icon next to **Defect File**
    — it downloads one `.html` file with the data and your current view
    embedded; the recipient opens it by double-clicking, fully offline.
+9. To give someone the **tool itself** (empty, ready for their own files)
+   without a GitHub link or readable source, run `npm run build` and send
+   `dist/CQC_Defect_Map_<version>.html` — see
+   [Standalone build](#standalone-build-share-one-file-no-link).
 
 ## File format
 
@@ -396,11 +400,49 @@ opened straight from disk, where browsers block reading sibling files. CSV/TSV p
 rendered as SVG for crisp, resolution-independent hover/click interaction.
 
 ```
-index.html        (markup + inline CSS)
+index.html                  (markup + inline CSS)
 js/app.js
+build/build-standalone.mjs  (npm run build -> dist/, see below)
+package.json                (build tooling only)
 sample-data/sample_defects.csv
 sample-data/sample_defects.xlsx
 ```
+
+## Standalone build (share one file, no link)
+
+To hand someone the tool itself — without a GitHub link and without the
+readable source — build a single self-contained HTML file:
+
+```bash
+npm install        # once: build tools + pinned PapaParse / SheetJS
+npm run build      # -> dist/CQC_Defect_Map_<version>.html (~1 MB)
+```
+
+Send that one file (mail, Teams, USB…). The recipient double-clicks it:
+everything — the app, its styles, and the CSV/XLSX parsers — is inside, so
+it runs **fully offline** and makes **no network requests** (Google Fonts
+are left out; it uses the system fonts). Loading files, every chart, the
+zonal analysis, Export CSV and *Save as offline HTML* all work in it.
+
+What the build does (`build/build-standalone.mjs`):
+
+- `js/app.js` is minified (terser) and then **obfuscated**
+  (javascript-obfuscator: hex identifiers, strings moved into an encoded
+  array). No comments, README, sample data or repository links are
+  included; the only third-party text kept is the libraries' license
+  headers, which their licenses require.
+- The CSS and markup are minified; HTML comments are removed.
+- PapaParse 5.4.1 and SheetJS 0.18.5 are inlined from `node_modules`
+  (the same versions the dev page loads from the CDN).
+- The build fails rather than produce a broken page if any inlined script
+  contains text that would end its `<script>` element early.
+
+**Limits worth knowing:** obfuscation makes the code hard to read, not
+impossible — anything a browser can run can, with effort, be read back.
+It stops casual copying, not a determined reverse-engineer. Object
+property names (e.g. `selectedDefects`) and on-screen text stay readable.
+`dist/` and `node_modules/` are git-ignored, so built files never end up in
+the repository.
 
 ## Local development
 

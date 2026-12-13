@@ -2743,10 +2743,20 @@ function cqcDefectMapApp() {
     // any "</script" text inside the source (identical meaning in JS).
     const json = JSON.stringify(embed)
       .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-    const src = cqcDefectMapApp.toString().replace(/<\/(script)/gi, '<\\/$1');
+    // The standalone build (build/build-standalone.mjs) inlines the
+    // (obfuscated) app as <script id="appScript"> -- copy that text as-is,
+    // since obfuscator helpers live outside this function. From the plain
+    // dev page (external js/app.js), fall back to this function's source.
+    const inlineApp = document.getElementById('appScript');
+    const src = inlineApp && inlineApp.textContent.trim()
+      ? inlineApp.textContent
+      : `${cqcDefectMapApp.toString().replace(/<\/(script)/gi, '<\\/$1')}\ncqcDefectMapApp();`;
     const headLinks = [...document.querySelectorAll('link[rel="preconnect"], link[href*="fonts.googleapis"], link[rel="icon"]')]
       .map((n) => n.outerHTML).join('\n');
-    const libScripts = [...document.querySelectorAll('script[src^="https://"]')].map((n) => n.outerHTML).join('\n');
+    // CDN tags on the dev page; inlined copies (data-lib) in the standalone
+    // build, so a snapshot made from the build can also load new files offline.
+    const libScripts = [...document.querySelectorAll('script[src^="https://"], script[data-lib]')]
+      .map((n) => n.outerHTML).join('\n');
     const html = [
       '<!DOCTYPE html>',
       `<html lang="en" data-theme="${embed.settings.theme}">`,
@@ -2761,7 +2771,7 @@ function cqcDefectMapApp() {
       PRISTINE_BODY,
       libScripts,
       `<script>window.__CQC_EMBED__ = ${json};<\/script>`,
-      `<script>\n${src}\ncqcDefectMapApp();\n<\/script>`,
+      `<script id="appScript">\n${src}\n<\/script>`,
       '</body>',
       '</html>',
       '',
