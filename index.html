@@ -219,13 +219,6 @@ code { font-family: var(--font-mono); }
 @media (min-width: 1200px) {
   .content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 }
-/* Between 1200-1599px the two maps are already side by side, leaving each
-   die-stage too narrow to also fit its SVG and defect list side by side --
-   stack them there; wide screens (>=1600px) have room for both. */
-@media (min-width: 1200px) and (max-width: 1599px) {
-  .die-stage, .pareto-stage { grid-template-columns: 1fr; }
-  .die-defect-list, .pareto-list { max-height: 280px; }
-}
 .stage-card {
   background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow); padding: 18px; min-width: 0;
@@ -250,9 +243,8 @@ code { font-family: var(--font-mono); }
 .scope-note .text-btn { padding: 2px 8px; font-size: 12px; }
 
 /* ===================== Zonal analysis ===================== */
-@media (min-width: 1200px) { .zonal-card { grid-column: 1 / -1; } }
 .zonal-select { width: auto; }
-.zonal-stage { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.zonal-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px); gap: 16px; align-items: start; }
 .zonal-svg-wrap { position: relative; }
 #zonalSvg { width: 100%; height: auto; background: var(--bg-inset); border-radius: 10px; border: 1px solid var(--border-soft); }
 .zonal-key { margin: 6px 0 0; }
@@ -299,11 +291,25 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
 .die-image-controls { display: contents; }
 .die-image-controls[hidden] { display: none; }
 .die-image-range { width: 90px; accent-color: var(--accent); }
-.die-image-status { flex-basis: 100%; margin: 0; color: var(--text-muted); }
+.die-image-status { flex-basis: 100%; margin: 0; color: var(--text-muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .die-image-status.warn { color: var(--warning); }
+.die-image-status .text-btn { padding: 2px 8px; font-size: 11.5px; color: var(--warning); border-color: var(--warning); }
+.die-image-status .text-btn:hover { color: var(--bg); background: var(--warning); border-color: var(--warning); }
+.die-fit-btn:hover { color: var(--accent); border-color: var(--accent); }
+.die-fit-btn[aria-pressed="true"] {
+  color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+}
 .die-bg-image { pointer-events: none; }
 .die-svg-wrap.image-dragover #dieSvg { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .calib-select { width: auto; min-width: 68px; cursor: pointer; }
+.die-mirror-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 6px 8px; font-family: var(--font-mono); font-size: 12px; line-height: 1;
+}
+.die-mirror-btn:hover { color: var(--accent); border-color: var(--accent); }
+.die-mirror-btn[aria-pressed="true"] {
+  color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+}
 .calib-color {
   width: 32px; height: 30px; padding: 2px; border: 1px solid var(--border);
   border-radius: 8px; background: var(--bg-inset); cursor: pointer;
@@ -314,8 +320,8 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
    -- this pairs a text input (type to filter) with a floating option list,
    for the Pareto/Trend column pickers. */
 .combo { position: relative; display: inline-block; }
-.combo-input { width: 160px; padding-right: 24px; cursor: text; }
-.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
+input.combo-input { width: 150px; padding-right: 24px; cursor: text; }
+input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
 .combo::after {
   content: ""; position: absolute; right: 9px; top: 50%; width: 7px; height: 7px;
   border-right: 1.5px solid var(--text-muted); border-bottom: 1.5px solid var(--text-muted);
@@ -345,10 +351,10 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
   text-align: center; color: var(--text-muted); font-size: 13px; padding: 20px; margin: 0;
 }
 
-.die-stage, .pareto-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px); gap: 16px; align-items: start; }
-.die-svg-wrap, .pareto-svg-wrap, .trend-svg-wrap { position: relative; }
-#dieSvg, #paretoSvg, #trendSvg { width: 100%; height: auto; background: var(--bg-inset); border-radius: 10px; border: 1px solid var(--border-soft); }
-.die-defect-list, .pareto-list { max-height: 480px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.die-stage, .hist-stage, .pareto-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px); gap: 16px; align-items: start; }
+.die-svg-wrap, .hist-svg-wrap, .pareto-svg-wrap, .trend-svg-wrap { position: relative; }
+#dieSvg, #histSvg, #paretoSvg, #trendSvg { width: 100%; height: auto; background: var(--bg-inset); border-radius: 10px; border: 1px solid var(--border-soft); }
+.die-defect-list, .hist-list, .pareto-list { max-height: 480px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
 .defect-row, .pareto-row {
   border: 1px solid var(--border-soft); border-radius: 8px; padding: 8px 10px; font-size: 11.5px;
   background: var(--bg-inset); font-family: var(--font-mono);
@@ -365,12 +371,27 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
 .pareto-pick-outline { fill: none; stroke: var(--accent); stroke-width: 2; pointer-events: none; }
 .pareto-row-groups { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border-soft); }
 .pareto-row-group { display: flex; align-items: center; gap: 5px; color: var(--text-muted); }
-/* Legend: the dependable identity channel for a grouped Pareto's >=2 series
-   -- text carries the value (never the colored text itself), a swatch
-   beside it carries the color identity. Lives inside .pareto-svg-wrap so it
-   travels into Full View along with the chart. */
+.hist-row-group {
+  display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted);
+  background: none; border: 1px solid transparent; border-radius: 6px; padding: 2px 5px;
+  font-family: inherit; font-size: inherit; cursor: pointer;
+}
+.hist-row-group:hover { color: var(--text); border-color: var(--accent); }
+.hist-row-group.picked { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+/* Legend: the dependable identity channel for a grouped Pareto/Histogram's >=2
+   series -- text carries the value (never the colored text itself), a swatch
+   beside it carries the color identity. Lives inside .pareto-svg-wrap /
+   .hist-svg-wrap so it travels into Full View along with the chart. */
 .pareto-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11.5px; color: var(--text-muted); margin-bottom: 8px; }
 .pareto-legend-item { display: flex; align-items: center; gap: 6px; }
+.hist-legend-btn {
+  background: none; border: 1px solid transparent; border-radius: 6px; padding: 2px 6px;
+  color: var(--text-muted); font-family: inherit; font-size: inherit; cursor: pointer;
+}
+.hist-legend-btn:hover { color: var(--text); border-color: var(--accent); }
+.hist-legend-btn.picked { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+.hist-legend-btn.unpicked { opacity: 0.45; }
+.hist-bar-value { fill: var(--text-muted); font-family: var(--font-mono); font-size: 9px; pointer-events: none; }
 .pareto-legend-swatch { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; display: inline-block; }
 .pareto-bar { cursor: pointer; transition: filter 0.15s ease; }
 .pareto-bar:hover { filter: brightness(1.3); }
@@ -432,8 +453,8 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
 .modal-body h3:first-child { margin-top: 0; }
 .guide-list { padding-left: 20px; margin: 0; display: flex; flex-direction: column; gap: 8px; color: var(--text-muted); }
 .guide-list strong { color: var(--text); }
-#fullViewBody .die-stage, #fullViewBody .pareto-stage { grid-template-columns: minmax(0, 1fr) minmax(0, 300px); }
-#fullViewBody #dieSvg, #fullViewBody #waferSvg, #fullViewBody #paretoSvg, #fullViewBody #trendSvg { max-height: 80vh; }
+#fullViewBody .die-stage, #fullViewBody .hist-stage, #fullViewBody .pareto-stage { grid-template-columns: minmax(0, 1fr) minmax(0, 300px); }
+#fullViewBody #dieSvg, #fullViewBody #waferSvg, #fullViewBody #histSvg, #fullViewBody #paretoSvg, #fullViewBody #trendSvg { max-height: 80vh; }
 /* #waferSvg is capped to 640px normally so it doesn't dominate the page at
    its usual in-line size -- that cap defeats the purpose of full view, so
    it's lifted here. The other plots' SVGs have no such cap to begin with. */
@@ -441,6 +462,14 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
 
 /* ===================== Responsive ===================== */
 .sidebar-backdrop { display: none; }
+
+/* Between 1200-1599px two cards already sit side by side, leaving each stage
+   too narrow to also fit its SVG and breakdown list side by side -- stack
+   them there; wide screens (>=1600px) have room for both. */
+@media (min-width: 1200px) and (max-width: 1599px) {
+  .die-stage, .zonal-stage, .hist-stage, .pareto-stage { grid-template-columns: 1fr; }
+  .die-defect-list, .zonal-list, .hist-list, .pareto-list { max-height: 280px; }
+}
 
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; }
@@ -454,8 +483,8 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
   .sidebar-backdrop.open {
     display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 30;
   }
-  .die-stage, .pareto-stage, .zonal-stage { grid-template-columns: 1fr; }
-  .die-defect-list, .pareto-list { max-height: 240px; }
+  .die-stage, .hist-stage, .pareto-stage, .zonal-stage { grid-template-columns: 1fr; }
+  .die-defect-list, .hist-list, .pareto-list { max-height: 240px; }
 }
 
 @media (max-width: 520px) {
@@ -662,6 +691,17 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
               <option value="270">270°</option>
             </select>
           </label>
+          <div class="gds-calibration" role="group" aria-label="Mirror die defect map">
+            <span class="muted small">Mirror</span>
+            <button type="button" class="text-btn die-mirror-btn" id="dieMirrorHBtn" title="Mirror horizontally (flip left ↔ right)" aria-label="Mirror die defect map horizontally" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M11.25 3h1.5v18h-1.5V3ZM9 6.5 3.5 12 9 17.5V6.5Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M15 6.5v11l5.5-5.5L15 6.5Z"/></svg>
+              <span>H</span>
+            </button>
+            <button type="button" class="text-btn die-mirror-btn" id="dieMirrorVBtn" title="Mirror vertically (flip top ↔ bottom)" aria-label="Mirror die defect map vertically" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3 11.25h18v1.5H3v-1.5ZM6.5 9 12 3.5 17.5 9H6.5Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M6.5 15h11L12 20.5 6.5 15Z"/></svg>
+              <span>V</span>
+            </button>
+          </div>
           <label class="gds-calibration">
             <span class="muted small">Grid Color</span>
             <input type="color" id="gridLineColor" value="#ff3b3b" class="calib-color" aria-label="Grid line color" title="Grid line color" />
@@ -686,7 +726,7 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
                 <input type="checkbox" id="dieImageTrim" checked />
                 <span class="muted small">Auto-trim margins</span>
               </label>
-              <button type="button" class="text-btn" id="dieImageFitBtn" title="Fit the image (its trimmed content) exactly onto the die outline">Fit to die</button>
+              <button type="button" class="text-btn die-fit-btn" id="dieImageFitBtn" aria-pressed="true" title="Link and fit the image (its trimmed content) exactly onto the die outline">Fit to die</button>
               <span class="gds-calibration" title="GDS-X (µm) of the image content's left and right edges">
                 <span class="muted small">Image X (µm)</span>
                 <input type="number" id="dieImageX0" class="calib-input" step="1" aria-label="Image left edge GDS-X (µm)" />
@@ -764,6 +804,47 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
             <p class="muted small zonal-key" id="zonalKey" hidden></p>
           </div>
           <div class="pareto-list zonal-list" id="zonalList"></div>
+        </div>
+      </section>
+
+      <section class="stage-card" id="histCard">
+        <div class="stage-header">
+          <h2>Histogram</h2>
+          <label class="gds-calibration">
+            <span class="muted small">Column</span>
+            <span class="combo">
+              <input type="text" id="histColumnInput" class="calib-input combo-input" placeholder="Select column…" autocomplete="off" disabled aria-label="Histogram column (type to search)" role="combobox" aria-expanded="false" />
+              <div class="combo-list" id="histColumnList" hidden role="listbox"></div>
+            </span>
+          </label>
+          <label class="gds-calibration">
+            <span class="muted small">Group by</span>
+            <span class="combo">
+              <input type="text" id="histGroupInput" class="calib-input combo-input" placeholder="(None)" autocomplete="off" disabled aria-label="Histogram group-by column (type to search)" role="combobox" aria-expanded="false" />
+              <div class="combo-list" id="histGroupList" hidden role="listbox"></div>
+            </span>
+          </label>
+          <label class="gds-calibration">
+            <span class="muted small">Sort</span>
+            <select id="histSort" class="calib-input calib-select" aria-label="Histogram sort order">
+              <option value="value" selected>Value</option>
+              <option value="count">Count</option>
+            </select>
+          </label>
+          <button type="button" class="icon-btn small-icon-btn" id="histFullViewBtn" title="Full view" aria-label="Open histogram in full view">
+            <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm16 0h-2v4h-4v2h6v-6Z"/></svg>
+          </button>
+        </div>
+        <p class="muted small stage-hint">Counts defects per column value, optionally split side-by-side by a <strong>Group by</strong> column (or by <strong>(Wafer zone)</strong> from Zonal Analysis). Sort naturally by value or by total count.</p>
+        <p class="small selection-tip"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 8a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1Zm0-4a1.25 1.25 0 1 0 0 2.5A1.25 1.25 0 0 0 12 6Z"/></svg><span><strong>Tip:</strong> follows any map, Zonal, or Pareto selection — and works in reverse: <strong>click a bar</strong> (or a group chip) to highlight that exact column + group slice on both maps and in Zonal Analysis, or click a category label / legend item for the whole category or group (Ctrl/Shift-click to add more).</span></p>
+        <p class="muted small scope-note" id="histScopeNote" hidden></p>
+        <div class="hist-stage" id="histStage">
+          <div class="hist-svg-wrap">
+            <div class="pareto-legend" id="histLegend" hidden></div>
+            <svg id="histSvg" viewBox="0 0 640 380" role="img" aria-label="Histogram"></svg>
+            <p class="empty-state" id="histEmptyState">Upload a CSV to see defect counts per column value and group.</p>
+          </div>
+          <div class="pareto-list hist-list" id="histList"></div>
         </div>
       </section>
 
@@ -854,12 +935,13 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
           <li><strong>Share offline:</strong> the <strong>&lt;/&gt; file icon</strong> next to <strong>Defect File</strong> saves the whole viewer — with the loaded data, Wafer Setup, chart/zone choices, theme and current selection — as <em>one</em> <code>.html</code> file. Send it to anyone: they just double-click it, no install and no internet needed, and every map and chart stays interactive. (Loading a <em>different</em> file inside a saved snapshot needs internet once, for the CSV/XLSX parser.)</li>
           <li>Set <strong>Wafer Size</strong>, <strong>Die Size</strong>, and <strong>Notch Direction</strong> to match your data — before or after uploading, both work.</li>
           <li>Hover a die on the wafer map for its coordinate. Clicking a wafer die highlights its <em>entire</em> set of defects; clicking a dot on the die defect map highlights just that <em>one</em> defect. Ctrl/Cmd/Shift-click, or -drag a box, on either map to add more to the selection; click empty space to clear it.</li>
-          <li><strong>Die layout background:</strong> on the Die Defect Map, click <strong>Background image</strong> (or drop an image on the map) to put a die layout / GDS screenshot behind the defect dots. It is placed in GDS coordinates automatically: plain-colored margins around the die are detected and trimmed (<strong>Auto-trim margins</strong>), and the remaining content is fitted exactly onto the die outline, so GDS-X/Y = 0 is the image's lower-left corner and Die Size its upper-right. If the image covers a different area, type its edges in <strong>Image X / Image Y</strong> (µm); <strong>Fit to die</strong> goes back to automatic. A warning appears if the image's shape doesn't match the die (it would be stretched). It rotates with the map and is kept in saved offline HTML files.</li>
-          <li>Use <strong>Wafer Center</strong> and <strong>GDS Origin Offset</strong> (with their auto-calibrate icons) if the map doesn't line up with your data.</li>
-          <li>Every plot (wafer map, die defect map, zonal analysis, Pareto chart, Trend chart) has a full-view icon in its header to inspect it at a larger size in a modal.</li>
+          <li><strong>Die layout background:</strong> on the Die Defect Map, click <strong>Background image</strong> (or drop an image on the map) to put a die layout / GDS screenshot behind the defect dots. It is placed in GDS coordinates automatically: plain-colored margins around the die are detected and trimmed (<strong>Auto-trim margins</strong>), and the remaining content is fitted exactly onto the die outline, so GDS-X/Y = 0 is the image's lower-left corner and Die Size its upper-right. If the image covers a different area, type its edges in <strong>Image X / Image Y</strong> (µm); <strong>Fit to die</strong> re-links it to Die Size. A warning (with a one-click button to match Die Size to the image's shape) appears if the image would be stretched. It rotates and mirrors with the map and is kept in saved offline HTML files.</li>
+          <li>Use <strong>Rotation</strong> (0°/90°/180°/270°) and <strong>Mirror</strong> (<strong>H</strong> horizontal / <strong>V</strong> vertical) on the Die Defect Map to match a die's physical or backside orientation, and use <strong>Wafer Center</strong> / <strong>GDS Origin Offset</strong> (with their auto-calibrate icons) if the map doesn't line up with your data.</li>
+          <li>Every plot (wafer map, die defect map, zonal analysis, histogram, Pareto chart, Trend chart) has a full-view icon in its header to inspect it at a larger size in a modal.</li>
           <li>The <strong>Column</strong>, <strong>Group by</strong>, and <strong>Date column</strong> pickers are type-to-search — click one and start typing to filter instead of scrolling through every column in a wide file; arrow keys + Enter to confirm, Escape to cancel.</li>
-          <li>The <strong>Pareto Chart</strong> below the two maps counts how often each value of any column occurs (pick it from the <strong>Column</strong> dropdown) — sorted most to least common, with a cumulative-% line and an 80% "vital few" cutoff. It follows the selection on the two maps: Ctrl/Shift-drag a box around a cluster on the die defect map (or select dies on the wafer map) and the Pareto shows just those defects, with a "Showing N selected defects of M" line and a <strong>Show all</strong> button above it. With nothing selected it covers every loaded defect (the die auto-highlighted when a file loads doesn't count). It also works in reverse: click a Pareto bar or row to highlight that category's defects on the wafer map and die defect map (Ctrl/Shift-click to pick several bars, click again to un-pick); the Pareto keeps showing the same breakdown with the picked bars outlined, and <strong>Clear pick</strong> returns to the previous selection. Optionally pick a second column with <strong>Group by</strong> to split each bar into a color-coded breakdown (up to 8 named values plus a shared "Other"); a legend and the per-bar list both spell out the exact numbers, so color is never the only way to read it.</li>
-          <li>The <strong>Zonal Analysis</strong> card splits the wafer into equal-area <strong>radial rings</strong> (Center → Edge), <strong>angular sectors</strong> (quadrants or octants, named as the wafer map is drawn), or both, and ranks the zones by CQC die rate (% of the zone's dies with at least one defect), defects per 100 dies, CQC count, or defect count. The summary line names the most severe zone, how many times the wafer average it is, a z-score against the rest of the wafer (|z| ≥ 2 is unlikely to be chance), and the zone's top value in the current Pareto column. Click a zone or its row to select its defects so the maps, Pareto and Trend show just that zone; it also follows a selection made elsewhere (e.g. click a Pareto bar to see which zone that category concentrates in).</li>
+          <li>The <strong>Zonal Analysis</strong> card splits the wafer into equal-area <strong>radial rings</strong> (Center → Edge), <strong>angular sectors</strong> (quadrants or octants, named as the wafer map is drawn), or both, and ranks the zones by CQC die rate (% of the zone's dies with at least one defect), defects per 100 dies, CQC count, or defect count. The summary line names the most severe zone, how many times the wafer average it is, a z-score against the rest of the wafer (|z| ≥ 2 is unlikely to be chance), and the zone's top value in the current Pareto column. Click a zone or its row to select its defects so the maps, Histogram, Pareto and Trend show just that zone; it also follows a selection made elsewhere (e.g. click a Histogram or Pareto bar to see which zone that slice concentrates in).</li>
+          <li>The <strong>Histogram</strong> beside Zonal Analysis plots defect counts per value of any loaded <strong>Column</strong>, optionally split side-by-side by a <strong>Group by</strong> column or by <strong>(Wafer zone)</strong> (synced with Zonal Analysis), sorted naturally by <strong>Value</strong> or by total <strong>Count</strong>. Like Pareto, it supports two-way cross-filtering: click an individual grouped bar (or a group chip in the list) to highlight that exact column + group slice on both maps and in Zonal Analysis, or click a category label / legend item to select a whole column value or group (Ctrl/Shift-click to add more).</li>
+          <li>The <strong>Pareto Chart</strong> below counts how often each value of any column occurs (pick it from the <strong>Column</strong> dropdown) — sorted most to least common, with a cumulative-% line and an 80% "vital few" cutoff. It follows the selection on the two maps: Ctrl/Shift-drag a box around a cluster on the die defect map (or select dies on the wafer map) and the Pareto shows just those defects, with a "Showing N selected defects of M" line and a <strong>Show all</strong> button above it. With nothing selected it covers every loaded defect (the die auto-highlighted when a file loads doesn't count). It also works in reverse: click a Pareto bar or row to highlight that category's defects on the wafer map and die defect map (Ctrl/Shift-click to pick several bars, click again to un-pick); the Pareto keeps showing the same breakdown with the picked bars outlined, and <strong>Clear pick</strong> returns to the previous selection. Optionally pick a second column with <strong>Group by</strong> to split each bar into a color-coded breakdown (up to 8 named values plus a shared "Other"); a legend and the per-bar list both spell out the exact numbers, so color is never the only way to read it.</li>
           <li>The <strong>Trend Chart</strong> beside it counts defect rows per date, for any column whose name contains "date" — pick it from the <strong>Date column</strong> dropdown. A bare 4-digit value is read as a <code>YYWW</code> work-week code (e.g. <code>2405</code> = 2024, week 5); anything else is parsed as a normal date and collapsed to its calendar day. Like the Pareto, it follows a selection you make on the maps — or on the Pareto: click a Pareto bar to see that category's trend. Only dates/weeks that actually appear in the file are plotted (gaps aren't filled in as zero); rows with a blank or unparseable value are excluded and noted below the chart.</li>
         </ol>
 
@@ -913,7 +995,7 @@ select.calib-input { padding: 6px 8px; font-size: 12px; }
   <footer class="app-footer">
     <span class="muted small">Runs entirely in your browser — no data leaves your machine.</span>
     <span class="muted small app-credit">Created by Masa Tu, 2026.1.15</span>
-    <span class="muted small" id="appVersionInfo">Version v1.6.0 · Updated 2026-10-23 14:17 (UTC+8)</span>
+    <span class="muted small" id="appVersionInfo">Version v1.7.0 · Updated 2026-12-14 10:09 (UTC+8)</span>
   </footer>
 </div>
 

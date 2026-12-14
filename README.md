@@ -82,13 +82,16 @@ Everything runs in the browser — the file never leaves your machine.
   the defect list to the right of the plot always matches exactly what's
   highlighted (labeled per-die when more than one die is represented). All
   of this keeps working after opening Full View — the toolbar (GDS Origin
-  Offset, Rotation, Grid Color, coordinate-number toggle) moves into the
-  modal along with the plot, rather than being stranded behind it. Starts
-  auto-highlighted on the die with the most defects (as a block); "Clear
-  selection" drops the highlight but keeps the composite plot visible. A
-  **Rotation** control (0°/90°/180°/270°) spins the whole plot to match a
-  die's actual physical orientation — grid, ticks, and dots rotate
-  together while labels stay upright. The two maps sit side by side on
+  Offset, Rotation, Mirror H/V, Grid Color, coordinate-number toggle) moves
+  into the modal along with the plot, rather than being stranded behind it.
+  Starts auto-highlighted on the die with the most defects (as a block);
+  "Clear selection" drops the highlight but keeps the composite plot
+  visible. **Rotation** (0°/90°/180°/270°) and independent **Mirror**
+  toggles (**H** horizontal / **V** vertical) reorient the whole plot to
+  match a die's actual physical or backside orientation — outline,
+  background image, grid, ticks, and dots transform together while labels
+  stay upright and un-mirrored (and mirror state is preserved in saved
+  offline HTML snapshots). The two maps sit side by side on
   wide screens (≥1200px) and stack on narrower ones
 - On wide screens, side-by-side maps means the die defect map's own plot +
   list also stack (rather than sitting side by side) between ~1200–1599px,
@@ -130,43 +133,61 @@ Everything runs in the browser — the file never leaves your machine.
   map, click **Background image** (or drop an image on the map) to put a
   die layout / GDS screenshot (PNG, JPG, GIF, WebP, BMP, SVG) behind the
   defect dots. It's placed in GDS coordinates automatically:
-  **Auto-trim margins** finds the die in the picture — the corners' plain
-  background color (or transparency) is treated as margin, and only the
-  largest connected block of content is kept, so a caption, legend or scale
-  bar sitting in the margin is ignored — then that content box is mapped
-  exactly onto the die outline (GDS 0,0 = lower-left, Die Size =
-  upper-right) and the trimmed margins are clipped away. The status line
+  **Auto-trim margins** finds the die in the picture using perimeter color
+  voting (stripping 1–2 px screenshot frames) and 2D connected components
+  (keeping multi-block dies and hollow seal-ring outlines whole while
+  ignoring detached captions, legends, or scale bars in the margin), then
+  maps that content box exactly onto the die outline (GDS 0,0 = lower-left,
+  Die Size = upper-right) and clips the trimmed margins away. Changing
+  **Die Size** updates the fitted outline and image live. The status line
   shows the detected content size and the resulting µm/px scale, and warns
-  if the image's shape differs from the die's by more than 3% (it would be
-  stretched — usually a wrong Die Size, or margins that are really part of
-  the die). If the image covers some other area, type the GDS edges of its
-  content in **Image X / Image Y (µm)**; **Fit to die** returns to the
-  automatic fit. **Opacity** adjusts it, ✕ removes it. The image rotates
-  with the map, never blocks clicking/box-selecting dots, follows the GDS
-  Origin Offset, and is saved inside offline HTML snapshots (uploads over
-  4096 px on the long side are downscaled to keep snapshots manageable)
-- **Zonal analysis (radial / zonal map)**: a full-width card below the two
-  maps that answers "which part of the wafer is worst?". **Zones** picks the
-  layout — **Radial rings** (3–5 equal-area rings, Center → Edge, so each
-  ring holds a similar number of dies), **Angular sectors** (4 quadrants or
-  8 octants, named as the wafer map is drawn, notch included), or
-  **Ring × sector**. **Rank by** picks the severity metric: CQC die rate
-  (% of the zone's dies with at least one defect — the default), defects per
-  100 dies, CQC count, or defect count. Rates use usable dies only as the
-  denominator (partial dies in the edge exclusion can't ship, so can't
-  become a CQC — counting them would make the Edge look healthier than it
-  is). Each zone shows **×avg** (its per-die rate ÷ the whole-wafer rate)
-  and a **z-score** against the rest of the wafer (two-proportion test for
-  the die rate, Poisson for the counts; |z| ≥ 2 ≈ unlikely to be chance),
-  and is tagged HOT / elevated / low accordingly. A summary line names the
-  most severe zone, how significant it is, and its top value in the current
-  Pareto column. The schematic shades each zone by ×avg and dots every die
-  with a CQC, so a tight cluster and a spread-out rate look different.
-  Click a zone (or its row) to select its defects — the maps, Pareto and
-  Trend then show just that zone (e.g. Pareto by `tp_version` for the worst
-  zone); click it again to un-pick. It also follows any other selection, so
-  clicking a Pareto bar shows which zone that category concentrates in
-- **Pareto chart**: below the zonal analysis, counts how often each value of *any*
+  (with a one-click **Set Die Size** button) if the image's shape differs
+  from the die's by more than 3%. If the image covers some other area, type
+  the GDS edges of its content in **Image X / Image Y (µm)**; **Fit to
+  die** highlights while linked and snaps back to automatic fit when
+  clicked. **Opacity** adjusts it, ✕ removes it. The image rotates
+  and mirrors with the map, never blocks clicking/box-selecting dots,
+  follows the GDS Origin Offset, and is saved inside offline HTML snapshots
+  (uploads over 4096 px on the long side are downscaled to keep snapshots
+  manageable)
+- **Zonal analysis (radial / zonal map)**: paired side by side with the
+  Histogram below the two maps, answering "which part of the wafer is
+  worst?". **Zones** picks the layout — **Radial rings** (3–5 equal-area
+  rings, Center → Edge, so each ring holds a similar number of dies),
+  **Angular sectors** (4 quadrants or 8 octants, named as the wafer map is
+  drawn, notch included), or **Ring × sector**. **Rank by** picks the
+  severity metric: CQC die rate (% of the zone's dies with at least one
+  defect — the default), defects per 100 dies, CQC count, or defect count.
+  Rates use usable dies only as the denominator (partial dies in the edge
+  exclusion can't ship, so can't become a CQC — counting them would make
+  the Edge look healthier than it is). Each zone shows **×avg** (its
+  per-die rate ÷ the whole-wafer rate) and a **z-score** against the rest
+  of the wafer (two-proportion test for the die rate, Poisson for the
+  counts; |z| ≥ 2 ≈ unlikely to be chance), and is tagged HOT / elevated /
+  low accordingly. A summary line names the most severe zone, how
+  significant it is, and its top value in the current Pareto column. The
+  schematic shades each zone by ×avg and dots every die with a CQC, so a
+  tight cluster and a spread-out rate look different. Click a zone (or its
+  row) to select its defects — the maps, Histogram, Pareto and Trend then
+  show just that zone (e.g. Pareto by `tp_version` for the worst zone);
+  click it again to un-pick. It also follows any other selection, so
+  clicking a Histogram or Pareto bar shows which zone that slice
+  concentrates in
+- **Histogram (count per group & column content)**: sits next to Zonal
+  Analysis and plots defect counts per distinct value of any loaded
+  **Column**, optionally split side-by-side by a **Group by** column — or
+  by **(Wafer zone)** synced directly with Zonal Analysis's current rings /
+  sectors — using the same fixed 8-color palette plus shared "Other"
+  series. **Sort** orders column values naturally (**Value**, A–Z / 0–9) or
+  by total **Count** descending, with value counts printed above bars and a
+  full breakdown list beside the chart. Supports **two-way cross-filtering**:
+  follows any map, Zonal, or Pareto selection, and works in reverse — click
+  an individual grouped bar (or its group chip in the list) to highlight
+  that exact column value + group slice on both maps and in Zonal Analysis,
+  click a category label/row for all groups of that column value, or click
+  a legend item for an entire group (Ctrl/Shift-click to add more).
+  Supports Full View and offline HTML snapshots
+- **Pareto chart**: below the zonal analysis and histogram, counts how often each value of *any*
   loaded column occurs — pick the column from the **Column** dropdown (every
   die_X/die_Y/GDS-X/GDS-Y/ECID field plus every extra column in the file is
   offered; defaults to the first extra column, since that's most often a

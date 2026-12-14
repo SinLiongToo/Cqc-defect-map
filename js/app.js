@@ -17,8 +17,8 @@ function cqcDefectMapApp() {
   // Bumped by hand on each ship (see the "ship" skill) -- there's no build
   // step to derive this from automatically, so it's the one thing that has
   // to be remembered and edited alongside a release rather than computed.
-  const APP_VERSION = 'v1.6.0';
-  const APP_UPDATED = '2026-10-23 14:17 (UTC+8)';
+  const APP_VERSION = 'v1.7.0';
+  const APP_UPDATED = '2026-12-14 10:09 (UTC+8)';
   const WAFER_DIAMETER_MM = { 8: 200, 12: 300 };
   const NOTCH_ANGLE_DEG = { down: 0, right: 90, up: 180, left: 270 };
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -54,6 +54,8 @@ function cqcDefectMapApp() {
     gdsCalibratedCenterXUm: null,
     gdsCalibratedCenterYUm: null,
     dieRotationDeg: 0,
+    dieMirrorH: false,
+    dieMirrorV: false,
     gridLineColor: '#ff3b3b', // defaults to red; user can repick via the Grid Color input
     showCoordNumbers: true,   // toggles the die defect map's ruler tick-value labels
     notch: 'down',
@@ -98,6 +100,13 @@ function cqcDefectMapApp() {
     // same idea as paretoPick -- base is what the zonal analysis summarized
     // before the click, so it doesn't collapse to the picked zone alone.
     zonePick: null,
+    histColumn: null,     // currently selected header for the Histogram
+    histGroupColumn: '',  // header to split each column value side-by-side by; '' = none, '__zone__' = current wafer zone
+    histSort: 'value',    // 'value' (natural A-Z / 0-9) | 'count' (descending total)
+    // Set while the selection came from clicking Histogram bar(s), category
+    // label(s), or legend group(s): { base, keys }, where each key is
+    // 'cat:<val>', 'grp:<group>', or 'bar:<val>\0<group>'.
+    histPick: null,
     // Die layout background: { src (data URL), name, natW, natH, trim {l,t,r,b}
     // content box as image fractions, autoTrim, opacity, fit 'die'|'custom',
     // extent {x0,x1,y0,y1} GDS µm of the content box when fit = 'custom' }.
@@ -186,6 +195,8 @@ function cqcDefectMapApp() {
   const gdsOffsetYInput = el('gdsOffsetY');
   const autoCalibrateGdsBtn = el('autoCalibrateGdsBtn');
   const dieRotationSel = el('dieRotation');
+  const dieMirrorHBtn = el('dieMirrorHBtn');
+  const dieMirrorVBtn = el('dieMirrorVBtn');
   const gridLineColorInput = el('gridLineColor');
   const tooltip = el('tooltip');
   const themeToggle = el('themeToggle');
@@ -254,6 +265,19 @@ function cqcDefectMapApp() {
   const zoneRankBySel = el('zoneRankBy');
   const zoneRingsField = el('zoneRingsField');
   const zoneSectorsField = el('zoneSectorsField');
+  const histCard = el('histCard');
+  const histColumnInput = el('histColumnInput');
+  const histColumnList = el('histColumnList');
+  const histGroupInput = el('histGroupInput');
+  const histGroupList = el('histGroupList');
+  const histSortSel = el('histSort');
+  const histSvg = el('histSvg');
+  const histEmptyState = el('histEmptyState');
+  const histList = el('histList');
+  const histLegend = el('histLegend');
+  const histStage = el('histStage');
+  const histScopeNote = el('histScopeNote');
+  const histFullViewBtn = el('histFullViewBtn');
 
   /* ===================== Searchable combobox ===================== */
   // A lightweight typeahead replacement for a plain <select> -- filters as
@@ -403,6 +427,7 @@ function cqcDefectMapApp() {
   fullViewBtn.addEventListener('click', () => openFullView(dieCard, [dieToolbar, dieStage], 'Die Defect Map — Full View'));
   paretoFullViewBtn.addEventListener('click', () => openFullView(paretoCard, [paretoScopeNote, paretoStage], 'Pareto Chart — Full View'));
   el('zonalFullViewBtn').addEventListener('click', () => openFullView(zonalCard, [zonalScopeNote, zonalSummary, zonalStage], 'Zonal Analysis — Full View'));
+  histFullViewBtn.addEventListener('click', () => openFullView(histCard, [histScopeNote, histStage], 'Histogram — Full View'));
   trendFullViewBtn.addEventListener('click', () => openFullView(trendCard, [trendScopeNote, trendSvgWrap, trendExcludedNote], 'Trend Chart — Full View'));
   closeFullView.addEventListener('click', exitFullView);
   fullViewModal.addEventListener('click', (e) => { if (e.target === fullViewModal) exitFullView(); });
@@ -718,8 +743,11 @@ function cqcDefectMapApp() {
     state.selectedDefects = new Set();
     state.paretoPick = null;
     state.zonePick = null;
+    state.histPick = null;
     populateParetoColumnSelect();
     populateParetoGroupSelect();
+    populateHistColumnSelect();
+    populateHistGroupSelect();
     populateTrendColumnSelect();
     render();
     if (busiestKey) {
@@ -764,6 +792,45 @@ function cqcDefectMapApp() {
     state.paretoGroupColumn = prev === '' || state.paretoColumns.includes(prev) ? prev : '';
     paretoGroupCombo.setValue(state.paretoGroupColumn);
   }
+
+  // Histogram column and group-by pickers. Group-by also offers the special
+  // '(Wafer zone)' option so defects per column value can be split directly
+  // by the Zonal Analysis rings/sectors sitting beside this card.
+  const HIST_ZONE_GROUP = '__zone__';
+  const histColumnCombo = createCombobox({
+    inputEl: histColumnInput, listEl: histColumnList,
+    getOptions: () => state.paretoColumns.map((c) => ({ value: c, label: c })),
+    onSelect: (value) => { state.histColumn = value; if (!dropHistPick()) renderHistogram(); },
+  });
+
+  function populateHistColumnSelect() {
+    const prev = state.histColumn;
+    const fallback = state.extraColumns[0] || state.columnMap.ecid || state.columnMap.dieX;
+    state.histColumn = state.paretoColumns.includes(prev) ? prev : fallback;
+    histColumnCombo.setValue(state.histColumn);
+  }
+
+  const histGroupCombo = createCombobox({
+    inputEl: histGroupInput, listEl: histGroupList,
+    getOptions: () => [
+      { value: '', label: '(None)' },
+      { value: HIST_ZONE_GROUP, label: '(Wafer zone)' },
+      ...state.paretoColumns.map((c) => ({ value: c, label: c })),
+    ],
+    onSelect: (value) => { state.histGroupColumn = value; if (!dropHistPick()) renderHistogram(); },
+  });
+
+  function populateHistGroupSelect() {
+    const prev = state.histGroupColumn;
+    const valid = prev === '' || prev === HIST_ZONE_GROUP || state.paretoColumns.includes(prev);
+    state.histGroupColumn = valid ? prev : '';
+    histGroupCombo.setValue(state.histGroupColumn);
+  }
+
+  histSortSel.addEventListener('change', () => {
+    state.histSort = histSortSel.value === 'count' ? 'count' : 'value';
+    renderHistogram();
+  });
 
   // Reads a record's value for any loaded column, whether it's one of the
   // fixed fields (die_X, die_Y, GDS-X, GDS-Y, ECID) or a free-form "extra"
@@ -1005,6 +1072,17 @@ function cqcDefectMapApp() {
   ].forEach((input) => {
     input.addEventListener('change', () => { readInputs(); render(); });
   });
+  // Live-link Die Size inputs so typing or clicking steppers updates the die
+  // outline and fitted background image immediately (ignoring transient empty
+  // or too-small mid-edit states until blur/change).
+  for (const input of [dieSizeXInput, dieSizeYInput]) {
+    input.addEventListener('input', () => {
+      const v = Number(input.value);
+      if (!Number.isFinite(v) || v < 0.1) return;
+      readInputs();
+      render();
+    });
+  }
 
   // Manually editing the offset fields overrides (and drops) any prior
   // auto-calibration lock, so the typed value actually takes effect instead
@@ -1021,6 +1099,18 @@ function cqcDefectMapApp() {
   toggleCoordNumbersBtn.addEventListener('click', () => {
     state.showCoordNumbers = !state.showCoordNumbers;
     toggleCoordNumbersBtn.setAttribute('aria-pressed', String(state.showCoordNumbers));
+    if (state.records.length) renderDieDetail();
+  });
+
+  dieMirrorHBtn.addEventListener('click', () => {
+    state.dieMirrorH = !state.dieMirrorH;
+    dieMirrorHBtn.setAttribute('aria-pressed', String(state.dieMirrorH));
+    if (state.records.length) renderDieDetail();
+  });
+
+  dieMirrorVBtn.addEventListener('click', () => {
+    state.dieMirrorV = !state.dieMirrorV;
+    dieMirrorVBtn.setAttribute('aria-pressed', String(state.dieMirrorV));
     if (state.records.length) renderDieDetail();
   });
 
@@ -1323,14 +1413,16 @@ function cqcDefectMapApp() {
 
   // Every selection change funnels through here so all four views -- wafer
   // outline, die defect map, and the Pareto/Trend charts -- stay in sync.
-  function refreshSelectionViews({ auto = false, keepParetoPick = false, keepZonePick = false } = {}) {
+  function refreshSelectionViews({ auto = false, keepParetoPick = false, keepZonePick = false, keepHistPick = false } = {}) {
     state.selectionAuto = auto;
     if (!keepParetoPick) state.paretoPick = null;
     if (!keepZonePick) state.zonePick = null;
+    if (!keepHistPick) state.histPick = null;
     updateDieCardTitle();
     renderDieDetail();
     renderWafer();
     renderZonal();
+    renderHistogram();
     renderPareto();
     renderTrend();
   }
@@ -1453,15 +1545,39 @@ function cqcDefectMapApp() {
     const halfMmY = state.dieSizeY / 2;
     const centerPx = DIE_VIEWBOX / 2;
 
-    // The whole plot (outline, grid, ticks, dots) rotates as one rigid group so
-    // the composite view can be reoriented to match a die's actual physical
-    // placement. Text labels counter-rotate individually (around their own
-    // position) so they stay upright and readable at any rotation.
+    // The whole plot (outline, background image, grid, ticks, dots) transforms
+    // as one rigid group (rotate first, then mirror in screen space so H/V
+    // always flip left↔right and top↔bottom as currently viewed). Text labels
+    // apply the inverse linear transform around their own anchor so they stay
+    // upright, un-mirrored, and readable at any rotation/mirror combination.
     const rotationDeg = state.dieRotationDeg || 0;
-    const group = svgEl('g', rotationDeg ? { transform: `rotate(${rotationDeg} ${centerPx} ${centerPx})` } : {});
+    const mirrorScaleX = state.dieMirrorH ? -1 : 1;
+    const mirrorScaleY = state.dieMirrorV ? -1 : 1;
+    const isMirrored = mirrorScaleX !== 1 || mirrorScaleY !== 1;
+    const groupTransforms = [];
+    if (isMirrored) {
+      groupTransforms.push(`translate(${centerPx} ${centerPx}) scale(${mirrorScaleX} ${mirrorScaleY}) translate(${-centerPx} ${-centerPx})`);
+    }
+    if (rotationDeg) {
+      groupTransforms.push(`rotate(${rotationDeg} ${centerPx} ${centerPx})`);
+    }
+    const group = svgEl('g', groupTransforms.length ? { transform: groupTransforms.join(' ') } : {});
+    function mapDir(dx, dy) {
+      let rx = dx;
+      let ry = dy;
+      if (rotationDeg === 90) { rx = -dy; ry = dx; }
+      else if (rotationDeg === 180) { rx = -dx; ry = -dy; }
+      else if (rotationDeg === 270) { rx = dy; ry = -dx; }
+      return [rx * mirrorScaleX, ry * mirrorScaleY];
+    }
     function textEl(attrs) {
       const node = svgEl('text', attrs);
-      if (rotationDeg) node.setAttribute('transform', `rotate(${-rotationDeg} ${attrs.x} ${attrs.y})`);
+      if (rotationDeg || isMirrored) {
+        const parts = [];
+        if (rotationDeg) parts.push(`rotate(${-rotationDeg})`);
+        if (isMirrored) parts.push(`scale(${mirrorScaleX} ${mirrorScaleY})`);
+        node.setAttribute('transform', `translate(${attrs.x} ${attrs.y}) ${parts.join(' ')} translate(${-attrs.x} ${-attrs.y})`);
+      }
       return node;
     }
     // A presentation attribute like fill/stroke has the LOWEST possible CSS
@@ -1546,6 +1662,10 @@ function cqcDefectMapApp() {
     const plotHalfWidthPx = halfWidthUm * pxPerUm;
     const plotHalfHeightPx = halfHeightUm * pxPerUm;
 
+    const [xTickOx, xTickOy] = mapDir(0, 1);
+    const xTickOffsetPx = xTickOx === 0 ? TICK_LEN + 11 : TICK_LEN + 4;
+    const xTickAnchor = xTickOx === 0 ? 'middle' : (xTickOx < 0 ? 'end' : 'start');
+    const xTickDy = xTickOx === 0 ? (xTickOy < 0 ? '0.7em' : '0') : '0.35em';
     for (let vUm = stepUm; vUm <= halfWidthUm + 1e-6; vUm += stepUm) {
       for (const sign of [1, -1]) {
         const tx = centerPx + sign * vUm * pxPerUm;
@@ -1554,12 +1674,16 @@ function cqcDefectMapApp() {
           class: 'tick-mark', x1: tx, y1: centerPx - TICK_LEN, x2: tx, y2: centerPx + TICK_LEN,
         }));
         group.appendChild(textEl({
-          class: 'axis-label tick-label', x: tx, y: centerPx + TICK_LEN + 11, 'text-anchor': 'middle',
+          class: 'axis-label tick-label', x: tx, y: centerPx + xTickOffsetPx, 'text-anchor': xTickAnchor, dy: xTickDy,
         // Label with the absolute GDS-X value (origin at the die's corner,
         // adjusted by any calibration offset), matching the raw tooltip value.
         })).textContent = `${Math.round(assumedCenterXUm + sign * vUm)}`;
       }
     }
+    const [yTickOx, yTickOy] = mapDir(-1, 0);
+    const yTickOffsetPx = yTickOx === 0 ? TICK_LEN + 11 : TICK_LEN + 4;
+    const yTickAnchor = yTickOx === 0 ? 'middle' : (yTickOx < 0 ? 'end' : 'start');
+    const yTickDy = yTickOx === 0 ? (yTickOy < 0 ? '0.7em' : '0') : '0.35em';
     for (let vUm = stepUm; vUm <= halfHeightUm + 1e-6; vUm += stepUm) {
       for (const sign of [1, -1]) {
         const ty = centerPx - sign * vUm * pxPerUm;
@@ -1568,7 +1692,7 @@ function cqcDefectMapApp() {
           class: 'tick-mark', x1: centerPx - TICK_LEN, y1: ty, x2: centerPx + TICK_LEN, y2: ty,
         }));
         group.appendChild(textEl({
-          class: 'axis-label tick-label', x: centerPx - TICK_LEN - 4, y: ty + 3, 'text-anchor': 'end',
+          class: 'axis-label tick-label', x: centerPx - yTickOffsetPx, y: ty, 'text-anchor': yTickAnchor, dy: yTickDy,
         })).textContent = `${Math.round(assumedCenterYUm + sign * vUm)}`;
       }
     }
@@ -1580,14 +1704,26 @@ function cqcDefectMapApp() {
     group.appendChild(svgEl('line', {
       class: 'axis-line', x1: centerPx, y1: centerPx - plotHalfHeightPx, x2: centerPx, y2: centerPx + plotHalfHeightPx,
     }));
+    const [xLabInX, xLabInY] = mapDir(-1, 0);
+    const [xLabSideX, xLabSideY] = mapDir(0, -1);
+    const xLabAnchor = xLabInX !== 0 ? (xLabInX < 0 ? 'end' : 'start') : (xLabSideX > 0 ? 'start' : 'end');
+    const xLabDy = (xLabSideY > 0 || xLabInY > 0) ? '0.85em' : '0';
     group.appendChild(textEl({
-      class: 'axis-label', x: centerPx + plotHalfWidthPx - 4, y: centerPx - 6, 'text-anchor': 'end',
+      class: 'axis-label', x: centerPx + plotHalfWidthPx - 4, y: centerPx - 6, 'text-anchor': xLabAnchor, dy: xLabDy,
     })).textContent = `+X`;
+
+    const [yLabSideX, yLabSideY] = mapDir(1, 0);
+    const [yLabInX] = mapDir(0, 1);
+    const yLabAnchor = yLabSideX !== 0 ? (yLabSideX > 0 ? 'start' : 'end') : (yLabInX > 0 ? 'start' : 'end');
+    const yLabDy = yLabSideY > 0 ? '0.85em' : '0';
     group.appendChild(textEl({
-      class: 'axis-label', x: centerPx + 6, y: centerPx - plotHalfHeightPx + 10,
+      class: 'axis-label', x: centerPx + 6, y: centerPx - plotHalfHeightPx + 10, 'text-anchor': yLabAnchor, dy: yLabDy,
     })).textContent = `+Y`;
+
+    const [unitInX] = mapDir(1, 1);
     group.appendChild(textEl({
       class: 'axis-label tick-label', x: centerPx - plotHalfWidthPx + 4, y: centerPx - plotHalfHeightPx + 12,
+      'text-anchor': unitInX > 0 ? 'start' : 'end',
     })).textContent = 'µm';
 
     // Plot every plottable defect from every die. When one or more individual
@@ -1691,6 +1827,7 @@ function cqcDefectMapApp() {
     state.selectionAuto = false;
     state.paretoPick = null;
     state.zonePick = null;
+    state.histPick = null;
     dieCardTitle.textContent = 'All dies';
     if (state.records.length) {
       renderDieDetail();
@@ -1702,6 +1839,7 @@ function cqcDefectMapApp() {
     }
     renderWafer();
     renderZonal();
+    renderHistogram();
     renderPareto();
     renderTrend();
   });
@@ -2547,9 +2685,486 @@ function cqcDefectMapApp() {
   ]) {
     sel.addEventListener('change', () => {
       state[key] = parse(sel.value);
-      // Zone ids change with the layout, so a picked zone no longer exists.
-      if (key !== 'zoneRankBy' && dropZonePick()) return;
+      // Zone ids change with the layout, so a picked zone (or zone-grouped
+      // histogram pick) no longer matches.
+      if (key !== 'zoneRankBy') {
+        if (dropZonePick()) return;
+        if (state.histGroupColumn === HIST_ZONE_GROUP && dropHistPick()) return;
+      }
       renderZonal();
+      if (key !== 'zoneRankBy' && state.histGroupColumn === HIST_ZONE_GROUP) renderHistogram();
+    });
+  }
+
+  /* ===================== Histogram (count per column & group) ===================== */
+  const HIST_MAX_CATEGORIES = 15;
+  const HIST_GROUP_MAX_SERIES = 8;
+  const HIST_VIEWBOX_W = 640;
+  const HIST_VIEWBOX_H = 380;
+  const HIST_MARGIN = { top: 24, right: 20, bottom: 100, left: 50 };
+
+  function compareHistLabels(a, b) {
+    if (a === b) return 0;
+    if (a === '(blank)') return 1;
+    if (b === '(blank)') return -1;
+    const na = Number(a);
+    const nb = Number(b);
+    if (Number.isFinite(na) && Number.isFinite(nb) && a.trim() !== '' && b.trim() !== '') {
+      if (na !== nb) return na - nb;
+    }
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  }
+
+  // Maps every wafer die to its current Zonal Analysis zone name, reusing the
+  // exact same geometry as Zonal Analysis so '(Wafer zone)' grouping matches it.
+  function buildDieZoneNameMap() {
+    const grid = computeDieGrid();
+    const { zones, zoneFor } = buildZones(grid.radiusMm);
+    const dieZoneName = new Map();
+    for (const die of grid.dies) {
+      dieZoneName.set(dieKey(die.i, die.j), zoneFor(die.cx, die.cy).name || 'Whole wafer');
+    }
+    return { zones, dieZoneName };
+  }
+
+  function getHistGroupValue(rec, dieZoneName) {
+    if (state.histGroupColumn === HIST_ZONE_GROUP) {
+      return dieZoneName.get(dieKey(rec.dieX, rec.dieY)) || '(off-wafer)';
+    }
+    const raw = getColumnValue(rec, state.histGroupColumn);
+    return (raw === null || raw === undefined || String(raw).trim() === '') ? '(blank)' : String(raw);
+  }
+
+  // Fixed color-slot ranking across all loaded records (or in natural zone
+  // order when grouping by <=8 wafer zones), so group colors never jump around
+  // when a selection changes.
+  function computeHistGroupRanks(dieZoneInfo) {
+    const ranks = new Map();
+    if (!state.histGroupColumn) return ranks;
+    if (state.histGroupColumn === HIST_ZONE_GROUP && dieZoneInfo && dieZoneInfo.zones.length <= HIST_GROUP_MAX_SERIES) {
+      dieZoneInfo.zones.forEach((z, i) => ranks.set(z.name || 'Whole wafer', i));
+      return ranks;
+    }
+    const totals = new Map();
+    const dieZoneName = dieZoneInfo ? dieZoneInfo.dieZoneName : null;
+    for (const rec of state.records) {
+      const label = getHistGroupValue(rec, dieZoneName);
+      totals.set(label, (totals.get(label) || 0) + 1);
+    }
+    [...totals.entries()]
+      .sort((a, b) => b[1] - a[1] || compareHistLabels(a[0], b[0]))
+      .slice(0, HIST_GROUP_MAX_SERIES)
+      .forEach(([label], i) => ranks.set(label, i));
+    return ranks;
+  }
+
+  function computeHistData() {
+    const hasGroup = !!state.histGroupColumn;
+    const dieZoneInfo = state.histGroupColumn === HIST_ZONE_GROUP ? buildDieZoneNameMap() : null;
+    const dieZoneName = dieZoneInfo ? dieZoneInfo.dieZoneName : null;
+    const groupRanks = hasGroup ? computeHistGroupRanks(dieZoneInfo) : null;
+    const pick = state.histPick;
+    const records = pick
+      ? (pick.base ? state.records.filter((r) => pick.base.has(r.recId)) : state.records)
+      : getChartRecords();
+
+    const counts = new Map();
+    const recIdsByLabel = new Map();
+    const groupRecsByLabel = new Map(); // catLabel -> Map(groupSeriesLabel -> recId[])
+    const legendRecIds = new Map();     // groupSeriesLabel -> recId[]
+    let otherUsed = false;
+
+    for (const rec of records) {
+      const raw = getColumnValue(rec, state.histColumn);
+      const label = (raw === null || raw === undefined || String(raw).trim() === '') ? '(blank)' : String(raw);
+      counts.set(label, (counts.get(label) || 0) + 1);
+      if (!recIdsByLabel.has(label)) recIdsByLabel.set(label, []);
+      recIdsByLabel.get(label).push(rec.recId);
+      if (hasGroup) {
+        const rawGroup = getHistGroupValue(rec, dieZoneName);
+        const seriesLabel = groupRanks.has(rawGroup) ? rawGroup : 'Other';
+        if (seriesLabel === 'Other') otherUsed = true;
+        if (!groupRecsByLabel.has(label)) groupRecsByLabel.set(label, new Map());
+        const gm = groupRecsByLabel.get(label);
+        if (!gm.has(seriesLabel)) gm.set(seriesLabel, []);
+        gm.get(seriesLabel).push(rec.recId);
+        if (!legendRecIds.has(seriesLabel)) legendRecIds.set(seriesLabel, []);
+        legendRecIds.get(seriesLabel).push(rec.recId);
+      }
+    }
+
+    // Cap distinct X-axis values to keep bars readable; keep the top values by
+    // count and fold the tail into "Others", then apply the user's sort order.
+    let entries = [...counts.entries()].sort((a, b) => b[1] - a[1] || compareHistLabels(a[0], b[0]));
+    let othersEntry = null;
+    if (entries.length > HIST_MAX_CATEGORIES) {
+      const top = entries.slice(0, HIST_MAX_CATEGORIES - 1);
+      const rest = entries.slice(HIST_MAX_CATEGORIES - 1);
+      const othersCount = rest.reduce((sum, [, c]) => sum + c, 0);
+      const othersLabel = `Others (${rest.length} values)`;
+      recIdsByLabel.set(othersLabel, rest.flatMap(([l]) => recIdsByLabel.get(l)));
+      if (hasGroup) {
+        const merged = new Map();
+        for (const [cat] of rest) {
+          const gm = groupRecsByLabel.get(cat);
+          if (!gm) continue;
+          for (const [g, ids] of gm) {
+            if (!merged.has(g)) merged.set(g, []);
+            merged.get(g).push(...ids);
+          }
+        }
+        groupRecsByLabel.set(othersLabel, merged);
+      }
+      entries = top;
+      othersEntry = [othersLabel, othersCount];
+    }
+
+    if (state.histSort === 'value') {
+      entries.sort((a, b) => compareHistLabels(a[0], b[0]));
+    } else {
+      entries.sort((a, b) => b[1] - a[1] || compareHistLabels(a[0], b[0]));
+    }
+    if (othersEntry) entries.push(othersEntry);
+
+    let legend = [];
+    if (hasGroup) {
+      legend = [...groupRanks.entries()]
+        .sort((a, b) => a[1] - b[1])
+        .filter(([label]) => legendRecIds.has(label))
+        .map(([label, rank]) => {
+          const ids = legendRecIds.get(label) || [];
+          return { label, color: seriesColorVar(rank), count: ids.length, recIds: ids };
+        });
+      if (otherUsed && legendRecIds.has('Other')) {
+        const ids = legendRecIds.get('Other');
+        legend.push({ label: 'Other', color: 'var(--text-muted)', count: ids.length, recIds: ids });
+      }
+    }
+
+    const total = records.length;
+    const data = entries.map(([label, count]) => {
+      const result = {
+        label, count, pct: total > 0 ? (count / total) * 100 : 0,
+        recIds: recIdsByLabel.get(label) || [],
+      };
+      if (hasGroup) {
+        const gm = groupRecsByLabel.get(label) || new Map();
+        const groups = [];
+        const groupsByName = new Map();
+        for (const item of legend) {
+          const ids = gm.get(item.label);
+          if (ids && ids.length) {
+            const gObj = { label: item.label, count: ids.length, color: item.color, recIds: ids };
+            groups.push(gObj);
+            groupsByName.set(item.label, gObj);
+          }
+        }
+        result.groups = groups;
+        result.groupsByName = groupsByName;
+      }
+      return result;
+    });
+
+    return { data, legend, total, hasGroup };
+  }
+
+  function histKeyLabel(key) {
+    if (key.startsWith('bar:')) {
+      const [cat, grp] = key.slice(4).split('\0');
+      return `${cat} · ${grp}`;
+    }
+    if (key.startsWith('grp:')) return `Group: ${key.slice(4)}`;
+    if (key.startsWith('cat:')) return key.slice(4);
+    return key;
+  }
+
+  function histRecIdsForKeys(keys, data, legend) {
+    const ids = new Set();
+    for (const key of keys) {
+      if (key.startsWith('cat:')) {
+        const cat = key.slice(4);
+        const entry = data.find((e) => e.label === cat);
+        if (entry) for (const id of entry.recIds) ids.add(id);
+      } else if (key.startsWith('grp:')) {
+        const grp = key.slice(4);
+        const item = legend.find((l) => l.label === grp);
+        if (item) for (const id of item.recIds) ids.add(id);
+      } else if (key.startsWith('bar:')) {
+        const [cat, grp] = key.slice(4).split('\0');
+        const entry = data.find((e) => e.label === cat);
+        const gObj = entry && entry.groupsByName ? entry.groupsByName.get(grp) : null;
+        if (gObj) for (const id of gObj.recIds) ids.add(id);
+      }
+    }
+    return ids;
+  }
+
+  // Histogram -> maps & charts: clicking a bar picks that exact (column value,
+  // group) slice; clicking a category label/row picks the whole column value;
+  // clicking a legend item picks the whole group. Ctrl/Shift-click toggles
+  // additional picks; plain-clicking the only active pick restores the prior
+  // scope.
+  function pickHistKey(key, additive, data, legend) {
+    const prev = state.histPick;
+    const base = prev ? prev.base : (chartsFollowSelection() ? new Set(state.selectedDefects) : null);
+    let keys;
+    if (additive) {
+      keys = new Set(prev ? prev.keys : []);
+      if (keys.has(key)) keys.delete(key);
+      else keys.add(key);
+    } else {
+      keys = prev && prev.keys.size === 1 && prev.keys.has(key) ? new Set() : new Set([key]);
+    }
+    if (!keys.size) { restoreHistBase(base); return; }
+    state.histPick = { base, keys };
+    state.selectedDefects = histRecIdsForKeys(keys, data, legend);
+    refreshSelectionViews({ keepHistPick: true });
+  }
+
+  function restoreHistBase(base) {
+    state.histPick = null;
+    state.selectedDefects = base ? new Set(base) : new Set();
+    refreshSelectionViews();
+  }
+
+  function dropHistPick() {
+    if (!state.histPick) return false;
+    restoreHistBase(state.histPick.base);
+    return true;
+  }
+
+  function renderHistogram() {
+    histSvg.innerHTML = '';
+    if (state.histPick) {
+      const { base, keys } = state.histPick;
+      const n = state.selectedDefects.size;
+      const names = [...keys].map((k) => `<strong>${escapeHtml(histKeyLabel(k))}</strong>`).join(', ');
+      histScopeNote.innerHTML = `Highlighting ${names} — ${n.toLocaleString()} defect${n === 1 ? '' : 's'} on the maps`
+        + (base ? ` (within ${base.size.toLocaleString()} selected)` : '')
+        + ' <button type="button" class="text-btn pick-clear">Clear pick</button>'
+        + '<button type="button" class="text-btn scope-show-all">Show all</button>';
+      histScopeNote.querySelector('.pick-clear').addEventListener('click', dropHistPick);
+      histScopeNote.querySelector('.scope-show-all').addEventListener('click', () => restoreHistBase(null));
+      histScopeNote.hidden = false;
+    } else {
+      updateScopeNote(histScopeNote);
+    }
+
+    if (!state.records.length || !state.histColumn) {
+      histEmptyState.hidden = false;
+      histList.innerHTML = '';
+      histLegend.hidden = true;
+      histLegend.innerHTML = '';
+      return;
+    }
+
+    const { data, legend, total, hasGroup } = computeHistData();
+    if (!data.length || total === 0) {
+      histEmptyState.hidden = false;
+      histList.innerHTML = '';
+      histLegend.hidden = true;
+      histLegend.innerHTML = '';
+      return;
+    }
+    histEmptyState.hidden = true;
+
+    const x0 = HIST_MARGIN.left;
+    const x1 = HIST_VIEWBOX_W - HIST_MARGIN.right;
+    const y0 = HIST_MARGIN.top;
+    const y1 = HIST_VIEWBOX_H - HIST_MARGIN.bottom;
+    const plotW = x1 - x0;
+    const plotH = y1 - y0;
+    const n = data.length;
+    const bandW = plotW / n;
+
+    let rawMax = 0;
+    if (hasGroup) {
+      for (const entry of data) {
+        for (const g of entry.groups) rawMax = Math.max(rawMax, g.count);
+      }
+    } else {
+      for (const entry of data) rawMax = Math.max(rawMax, entry.count);
+    }
+    rawMax = rawMax || 1;
+    const step = niceStep(rawMax / 5);
+    const yMax = Math.ceil(rawMax / step) * step;
+
+    const frag = document.createDocumentFragment();
+
+    // Left axis: defect count, gridlines + ticks at a "nice" interval.
+    for (let v = 0; v <= yMax + 1e-9; v += step) {
+      const y = y1 - (v / yMax) * plotH;
+      frag.appendChild(svgEl('line', { class: 'grid-line', x1: x0, y1: y, x2: x1, y2: y }));
+      frag.appendChild(svgEl('line', { class: 'tick-mark', x1: x0 - 5, y1: y, x2: x0, y2: y }));
+      const label = svgEl('text', { class: 'axis-label tick-label', x: x0 - 8, y: y + 3, 'text-anchor': 'end' });
+      label.textContent = String(Math.round(v));
+      frag.appendChild(label);
+    }
+    frag.appendChild(svgEl('line', { class: 'tick-mark', x1: x0, y1: y0, x2: x0, y2: y1 }));
+    frag.appendChild(svgEl('line', { class: 'tick-mark', x1: x0, y1: y1, x2: x1, y2: y1 }));
+
+    const picked = state.histPick ? state.histPick.keys : null;
+    const onPick = (key) => (e) => {
+      e.stopPropagation();
+      hideTooltip();
+      pickHistKey(key, e.ctrlKey || e.metaKey || e.shiftKey, data, legend);
+    };
+
+    const nGroups = hasGroup ? Math.max(legend.length, 1) : 1;
+    const singleBarW = Math.min(bandW * 0.6, 48);
+    const clusterW = Math.min(bandW * 0.82, Math.max(44, nGroups * 26));
+    const subGap = nGroups > 1 ? 1.5 : 0;
+    const subBarW = Math.max(2, (clusterW - subGap * (nGroups - 1)) / nGroups);
+
+    data.forEach((entry, i) => {
+      const cx = x0 + bandW * (i + 0.5);
+      const catKey = `cat:${entry.label}`;
+      const isCatPicked = !!picked && picked.has(catKey);
+      const wholeTip = `${entry.label}\nCount: ${entry.count} (${entry.pct.toFixed(1)}% of total)`;
+
+      if (hasGroup) {
+        const clusterLeft = cx - clusterW / 2;
+        legend.forEach((item, gi) => {
+          const g = entry.groupsByName.get(item.label);
+          if (!g) return;
+          const barKey = `bar:${entry.label}\0${g.label}`;
+          const grpKey = `grp:${g.label}`;
+          const isBarPicked = !!picked && (picked.has(barKey) || isCatPicked || picked.has(grpKey));
+          const opacity = picked ? (isBarPicked ? 1 : 0.2) : 0.9;
+          const bx = clusterLeft + gi * (subBarW + subGap);
+          const barH = (g.count / yMax) * plotH;
+          const by = y1 - barH;
+          const rect = svgEl('rect', {
+            class: 'pareto-bar', x: bx, y: by, width: subBarW, height: Math.max(barH, 0.5),
+            fill: g.color, opacity,
+          });
+          const catPct = entry.count > 0 ? (g.count / entry.count) * 100 : 0;
+          const totPct = total > 0 ? (g.count / total) * 100 : 0;
+          const tip = `${entry.label} · ${g.label}\nCount: ${g.count} (${catPct.toFixed(1)}% of ${entry.label}, ${totPct.toFixed(1)}% of total)\nCategory total: ${entry.count}`;
+          rect.addEventListener('mouseenter', (e) => showTooltip(e.clientX, e.clientY, tip));
+          rect.addEventListener('mousemove', (e) => showTooltip(e.clientX, e.clientY, tip));
+          rect.addEventListener('mouseleave', hideTooltip);
+          rect.addEventListener('click', onPick(barKey));
+          frag.appendChild(rect);
+
+          if (subBarW >= 14) {
+            const valLabel = svgEl('text', {
+              class: 'hist-bar-value', x: bx + subBarW / 2, y: by - 3, 'text-anchor': 'middle',
+              opacity: picked ? (isBarPicked ? 1 : 0.3) : 1,
+            });
+            valLabel.textContent = String(g.count);
+            frag.appendChild(valLabel);
+          }
+          if (isBarPicked) {
+            frag.appendChild(svgEl('rect', {
+              class: 'pareto-pick-outline', x: bx - 2, y: by - 2,
+              width: subBarW + 4, height: Math.max(barH, 0.5) + 4, rx: 2,
+            }));
+          }
+        });
+      } else {
+        const opacity = picked ? (isCatPicked ? 1 : 0.2) : 0.9;
+        const barH = (entry.count / yMax) * plotH;
+        const by = y1 - barH;
+        const bx = cx - singleBarW / 2;
+        const bar = svgEl('rect', {
+          class: 'pareto-bar', x: bx, y: by, width: singleBarW, height: Math.max(barH, 0.5),
+          fill: 'var(--accent-2)', opacity,
+        });
+        bar.addEventListener('mouseenter', (e) => showTooltip(e.clientX, e.clientY, wholeTip));
+        bar.addEventListener('mousemove', (e) => showTooltip(e.clientX, e.clientY, wholeTip));
+        bar.addEventListener('mouseleave', hideTooltip);
+        bar.addEventListener('click', onPick(catKey));
+        frag.appendChild(bar);
+
+        if (singleBarW >= 16) {
+          const valLabel = svgEl('text', {
+            class: 'hist-bar-value', x: cx, y: by - 4, 'text-anchor': 'middle',
+            opacity: picked ? (isCatPicked ? 1 : 0.3) : 1,
+          });
+          valLabel.textContent = String(entry.count);
+          frag.appendChild(valLabel);
+        }
+        if (isCatPicked) {
+          frag.appendChild(svgEl('rect', {
+            class: 'pareto-pick-outline', x: bx - 3, y: by - 3,
+            width: singleBarW + 6, height: Math.max(barH, 0.5) + 6, rx: 3,
+          }));
+        }
+      }
+
+      const labelText = entry.label.length > 16 ? `${entry.label.slice(0, 14)}…` : entry.label;
+      const xLabel = svgEl('text', {
+        class: 'axis-label tick-label', x: cx, y: y1 + 14, 'text-anchor': 'end',
+        transform: `rotate(-40 ${cx} ${y1 + 14})`,
+      });
+      xLabel.textContent = labelText;
+      xLabel.addEventListener('mouseenter', (e) => showTooltip(e.clientX, e.clientY, wholeTip));
+      xLabel.addEventListener('mousemove', (e) => showTooltip(e.clientX, e.clientY, wholeTip));
+      xLabel.addEventListener('mouseleave', hideTooltip);
+      xLabel.addEventListener('click', onPick(catKey));
+      xLabel.style.cursor = 'pointer';
+      frag.appendChild(xLabel);
+    });
+
+    histSvg.appendChild(frag);
+
+    // Interactive group legend: clicking a group chip picks every defect in
+    // that group across all column values.
+    histLegend.innerHTML = '';
+    if (hasGroup && legend.length >= 1) {
+      for (const item of legend) {
+        const grpKey = `grp:${item.label}`;
+        const isGrpPicked = !!picked && picked.has(grpKey);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pareto-legend-item hist-legend-btn'
+          + (picked ? (isGrpPicked ? ' picked' : ' unpicked') : '');
+        btn.title = 'Click to highlight all defects in this group (Ctrl/Shift-click to add)';
+        btn.innerHTML = `<span class="pareto-legend-swatch" style="background:${item.color}"></span>${escapeHtml(item.label)} (${item.count})`;
+        btn.addEventListener('click', onPick(grpKey));
+        histLegend.appendChild(btn);
+      }
+      histLegend.hidden = false;
+    } else {
+      histLegend.hidden = true;
+    }
+
+    // Side breakdown list: one row per column value, with clickable per-group
+    // chips when grouped.
+    histList.innerHTML = '';
+    data.forEach((entry) => {
+      const catKey = `cat:${entry.label}`;
+      const anyGroupPicked = !!picked && hasGroup && entry.groups.some((g) =>
+        picked.has(`bar:${entry.label}\0${g.label}`) || picked.has(`grp:${g.label}`),
+      );
+      const isRowPicked = !!picked && (picked.has(catKey) || anyGroupPicked);
+      const row = document.createElement('div');
+      row.className = 'pareto-row' + (picked ? (isRowPicked ? ' picked' : ' unpicked') : '');
+      row.title = 'Click to highlight all defects with this column value (Ctrl/Shift-click to add)';
+      row.addEventListener('click', onPick(catKey));
+      row.innerHTML = `
+        <div class="pareto-row-head"><span>${escapeHtml(entry.label)}</span><span>${entry.count}</span></div>
+        <div class="pareto-row-sub"><span>${entry.pct.toFixed(1)}% of total</span><span>${hasGroup ? `${entry.groups.length} group${entry.groups.length === 1 ? '' : 's'}` : ''}</span></div>
+      `;
+      if (hasGroup && entry.groups.length) {
+        const groupsDiv = document.createElement('div');
+        groupsDiv.className = 'pareto-row-groups';
+        for (const g of entry.groups) {
+          const barKey = `bar:${entry.label}\0${g.label}`;
+          const grpKey = `grp:${g.label}`;
+          const isChipPicked = !!picked && (picked.has(barKey) || picked.has(catKey) || picked.has(grpKey));
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'hist-row-group' + (isChipPicked ? ' picked' : '');
+          chip.title = 'Click to highlight just this column value + group (Ctrl/Shift-click to add)';
+          chip.innerHTML = `<span class="pareto-legend-swatch" style="background:${g.color}"></span>${escapeHtml(g.label)}: ${g.count}`;
+          chip.addEventListener('click', onPick(barKey));
+          groupsDiv.appendChild(chip);
+        }
+        row.appendChild(groupsDiv);
+      }
+      histList.appendChild(row);
     });
   }
 
@@ -2750,10 +3365,11 @@ function cqcDefectMapApp() {
   }
 
   // Bounding box of the image's content, as fractions of its width/height
-  // ({l, t, r, b}; t/b measured from the top). Background = the color the
-  // corners agree on (or transparency); a column/row only counts as content
-  // if more than 1% of its pixels differ, so stray specks/text in the margin
-  // don't stop the trim. Returns the full image if nothing clear is found.
+  // ({l, t, r, b}; t/b measured from the top). Uses perimeter color voting (so
+  // a 1-2px screenshot border or corner watermark doesn't fool it) and 2D
+  // connected components (so internal blank/black channels inside a die stay
+  // whole while detached captions, legends, and scale bars in the margin are
+  // excluded). Returns the full image if no uniform margin is found.
   function detectContentBox(img, w, h) {
     const full = { l: 0, t: 0, r: 1, b: 1 };
     try {
@@ -2765,53 +3381,187 @@ function cqcDefectMapApp() {
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(img, 0, 0, cw, ch);
       const data = ctx.getImageData(0, 0, cw, ch).data;
-      const px = (x, y) => { const i = (y * cw + x) * 4; return [data[i], data[i + 1], data[i + 2], data[i + 3]]; };
-      const corners = [px(0, 0), px(cw - 1, 0), px(0, ch - 1), px(cw - 1, ch - 1)];
-      const transparentBg = corners.filter((c) => c[3] < 16).length >= 2;
-      const close = (a, c) => Math.max(Math.abs(a[0] - c[0]), Math.abs(a[1] - c[1]), Math.abs(a[2] - c[2])) <= 24;
-      // Background color: the corner most other corners agree with.
-      let bg = corners[0];
-      let bestVotes = -1;
-      for (const c of corners) {
-        const votes = corners.filter((o) => close(o, c)).length;
-        if (votes > bestVotes) { bestVotes = votes; bg = c; }
+
+      // 1. Sample all 4 edges (2px inset to skip 1-2px screenshot frames).
+      const pad = cw >= 20 && ch >= 20 ? 2 : 0;
+      const step = Math.max(1, Math.floor((cw + ch) / 120));
+      const samples = [];
+      const pushPx = (x, y) => {
+        const i = (y * cw + x) * 4;
+        samples.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+      };
+      for (let x = pad; x < cw - pad; x += step) {
+        pushPx(x, pad);
+        pushPx(x, ch - 1 - pad);
       }
-      if (!transparentBg && bestVotes < 2) return full; // corners disagree: no uniform margin
-      const isContent = (i) => (transparentBg
-        ? data[i + 3] >= 16
-        : data[i + 3] >= 16 && Math.max(Math.abs(data[i] - bg[0]), Math.abs(data[i + 1] - bg[1]), Math.abs(data[i + 2] - bg[2])) > 32);
-      const colCount = new Uint32Array(cw);
-      const rowCount = new Uint32Array(ch);
+      for (let y = pad + step; y < ch - pad - step; y += step) {
+        pushPx(pad, y);
+        pushPx(cw - 1 - pad, y);
+      }
+      if (!samples.length) return full;
+
+      const transparentCount = samples.filter((c) => c[3] < 16).length;
+      const transparentBg = transparentCount >= samples.length * 0.5;
+      let bg = [0, 0, 0];
+      if (!transparentBg) {
+        const opaque = samples.filter((c) => c[3] >= 16);
+        if (!opaque.length) return full;
+        // Quantize perimeter colors to find the dominant margin color.
+        const buckets = new Map();
+        for (const c of opaque) {
+          const key = ((c[0] >> 4) << 8) | ((c[1] >> 4) << 4) | (c[2] >> 4);
+          let b = buckets.get(key);
+          if (!b) { b = { r: 0, g: 0, b: 0, n: 0 }; buckets.set(key, b); }
+          b.r += c[0]; b.g += c[1]; b.b += c[2]; b.n++;
+        }
+        const candidates = [...buckets.values()]
+          .sort((a, b) => b.n - a.n)
+          .slice(0, 6)
+          .map((b) => [b.r / b.n, b.g / b.n, b.b / b.n]);
+        const close = (a, c) => Math.max(Math.abs(a[0] - c[0]), Math.abs(a[1] - c[1]), Math.abs(a[2] - c[2])) <= 24;
+        let bestCluster = [];
+        for (const cand of candidates) {
+          const matched = opaque.filter((c) => close(c, cand));
+          if (matched.length > bestCluster.length) bestCluster = matched;
+        }
+        if (bestCluster.length < samples.length * 0.45) return full; // no uniform margin
+        bg = [
+          bestCluster.reduce((s, c) => s + c[0], 0) / bestCluster.length,
+          bestCluster.reduce((s, c) => s + c[1], 0) / bestCluster.length,
+          bestCluster.reduce((s, c) => s + c[2], 0) / bestCluster.length,
+        ];
+      }
+
+      // 2. Build content pixel mask and strip any 1-2px outer window-frame line.
+      const mask = new Uint8Array(cw * ch);
       for (let y = 0; y < ch; y++) {
+        const rowOff = y * cw;
         for (let x = 0; x < cw; x++) {
-          if (isContent((y * cw + x) * 4)) { colCount[x]++; rowCount[y]++; }
+          const i = (rowOff + x) * 4;
+          const a = data[i + 3];
+          const hit = transparentBg
+            ? a >= 16
+            : a >= 16 && Math.max(Math.abs(data[i] - bg[0]), Math.abs(data[i + 1] - bg[1]), Math.abs(data[i + 2] - bg[2])) > 28;
+          if (hit) mask[rowOff + x] = 1;
         }
       }
-      // Keep only the biggest connected band of content rows/columns, so a
-      // caption, legend or scale bar sitting in the margin (separated from
-      // the die by blank space) isn't counted as part of the die.
-      const mainRun = (counts, minCount) => {
-        const n = counts.length;
-        const maxGap = Math.max(2, Math.round(n * 0.01));
-        let best = null;
-        let cur = null;
-        let gap = 0;
-        for (let i = 0; i < n; i++) {
-          if (counts[i] >= minCount) {
-            if (!cur) cur = { start: i, end: i, mass: 0 };
-            cur.end = i; cur.mass += counts[i]; gap = 0;
-          } else if (cur && ++gap > maxGap) {
-            if (!best || cur.mass > best.mass) best = cur;
-            cur = null; gap = 0;
+      if (cw >= 20 && ch >= 20) {
+        const rowSum = (y) => { let s = 0; for (let x = 0; x < cw; x++) s += mask[y * cw + x]; return s; };
+        const colSum = (x) => { let s = 0; for (let y = 0; y < ch; y++) s += mask[y * cw + x]; return s; };
+        const emptyRow = Math.max(1, cw * 0.005);
+        const emptyCol = Math.max(1, ch * 0.005);
+        if (rowSum(2) < emptyRow) { mask.fill(0, 0, 2 * cw); }
+        if (rowSum(ch - 3) < emptyRow) { mask.fill(0, (ch - 2) * cw, ch * cw); }
+        if (colSum(2) < emptyCol) { for (let y = 0; y < ch; y++) { mask[y * cw] = 0; mask[y * cw + 1] = 0; } }
+        if (colSum(cw - 3) < emptyCol) { for (let y = 0; y < ch; y++) { mask[y * cw + cw - 1] = 0; mask[y * cw + cw - 2] = 0; } }
+      }
+
+      // 3. Group content into 2D connected components on a coarse grid (~150 cells
+      //    on the shorter side) with a 2-cell dilation bridge so fine traces and
+      //    seal-ring segments unify while detached captions/scale bars stay separate.
+      const minDim = Math.min(cw, ch);
+      const bs = Math.max(1, Math.round(minDim / 150));
+      const gw = Math.ceil(cw / bs);
+      const gh = Math.ceil(ch / bs);
+      const cellOcc = new Uint8Array(gw * gh);
+      for (let y = 0; y < ch; y++) {
+        const gy = (y / bs) | 0;
+        const rowOff = y * cw;
+        const gRowOff = gy * gw;
+        for (let x = 0; x < cw; x++) {
+          if (mask[rowOff + x]) cellOcc[gRowOff + ((x / bs) | 0)] = 1;
+        }
+      }
+      const dilated = new Uint8Array(gw * gh);
+      const bridge = 2;
+      for (let gy = 0; gy < gh; gy++) {
+        const gRowOff = gy * gw;
+        for (let gx = 0; gx < gw; gx++) {
+          if (!cellOcc[gRowOff + gx]) continue;
+          const y0 = Math.max(0, gy - bridge);
+          const y1 = Math.min(gh - 1, gy + bridge);
+          const x0 = Math.max(0, gx - bridge);
+          const x1 = Math.min(gw - 1, gx + bridge);
+          for (let ny = y0; ny <= y1; ny++) {
+            const nOff = ny * gw;
+            for (let nx = x0; nx <= x1; nx++) dilated[nOff + nx] = 1;
           }
         }
-        if (cur && (!best || cur.mass > best.mass)) best = cur;
-        return best;
-      };
-      const cols = mainRun(colCount, Math.max(1, ch * 0.01));
-      const rows = mainRun(rowCount, Math.max(1, cw * 0.01));
-      if (!cols || !rows) return full;
-      const l = cols.start; const r = cols.end; const t = rows.start; const b = rows.end;
+      }
+
+      const visited = new Uint8Array(gw * gh);
+      const queue = new Int32Array(gw * gh);
+      const comps = [];
+      for (let idx = 0; idx < gw * gh; idx++) {
+        if (!dilated[idx] || visited[idx]) continue;
+        visited[idx] = 1;
+        let qh = 0; let qt = 0;
+        queue[qt++] = idx;
+        let minX = cw; let minY = ch; let maxX = -1; let maxY = -1;
+        let pixelCount = 0;
+        while (qh < qt) {
+          const cur = queue[qh++];
+          const gx = cur % gw;
+          const gy = (cur / gw) | 0;
+          if (cellOcc[cur]) {
+            const px0 = gx * bs;
+            const py0 = gy * bs;
+            const px1 = Math.min(cw, px0 + bs);
+            const py1 = Math.min(ch, py0 + bs);
+            for (let py = py0; py < py1; py++) {
+              const rowOff = py * cw;
+              for (let px = px0; px < px1; px++) {
+                if (mask[rowOff + px]) {
+                  pixelCount++;
+                  if (px < minX) minX = px;
+                  if (px > maxX) maxX = px;
+                  if (py < minY) minY = py;
+                  if (py > maxY) maxY = py;
+                }
+              }
+            }
+          }
+          for (let dy = -1; dy <= 1; dy++) {
+            const ny = gy + dy;
+            if (ny < 0 || ny >= gh) continue;
+            const nRowOff = ny * gw;
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = gx + dx;
+              if (nx < 0 || nx >= gw) continue;
+              const nIdx = nRowOff + nx;
+              if (dilated[nIdx] && !visited[nIdx]) {
+                visited[nIdx] = 1;
+                queue[qt++] = nIdx;
+              }
+            }
+          }
+        }
+        if (pixelCount >= 4 && maxX >= minX && maxY >= minY) {
+          const bw = maxX - minX + 1;
+          const bh = maxY - minY + 1;
+          comps.push({ minX, minY, maxX, maxY, w: bw, h: bh, bboxArea: bw * bh, pixelCount });
+        }
+      }
+      if (!comps.length) return full;
+
+      // 4. Pick the primary die component (largest bbox/pixel mass) and merge any
+      //    substantial sibling die blocks (e.g. a multi-block die split by an
+      //    internal black/white routing channel) while excluding thin margin
+      //    captions, titles, colorbars, and scale bars.
+      comps.sort((a, b) => Math.max(b.bboxArea, b.pixelCount) - Math.max(a.bboxArea, a.pixelCount));
+      const main = comps[0];
+      let l = main.minX; let t = main.minY; let r = main.maxX; let b = main.maxY;
+      for (let i = 1; i < comps.length; i++) {
+        const c = comps[i];
+        const substantial = c.bboxArea >= main.bboxArea * 0.12 || c.pixelCount >= main.pixelCount * 0.12;
+        const notThinStrip = c.w >= minDim * 0.06 && c.h >= minDim * 0.06;
+        if (substantial && notThinStrip) {
+          if (c.minX < l) l = c.minX;
+          if (c.minY < t) t = c.minY;
+          if (c.maxX > r) r = c.maxX;
+          if (c.maxY > b) b = c.maxY;
+        }
+      }
       if (l >= r || t >= b) return full;
       const box = { l: l / cw, t: t / ch, r: (r + 1) / cw, b: (b + 1) / ch };
       // Too small a margin to matter, or a suspiciously tiny "content" box.
@@ -2859,8 +3609,21 @@ function cqcDefectMapApp() {
     }
   }
 
-  function setDieImageStatus(text, warn) {
-    dieImageStatus.textContent = text;
+  function setDieImageStatus(text, warn, action) {
+    dieImageStatus.textContent = '';
+    if (text) {
+      const span = document.createElement('span');
+      span.textContent = text;
+      dieImageStatus.appendChild(span);
+      if (action) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'text-btn';
+        btn.textContent = action.label;
+        btn.addEventListener('click', action.onClick);
+        dieImageStatus.appendChild(btn);
+      }
+    }
     dieImageStatus.classList.toggle('warn', !!warn);
     dieImageStatus.hidden = !text;
   }
@@ -2872,6 +3635,7 @@ function cqcDefectMapApp() {
     if (!img) { setDieImageStatus('', false); return; }
     dieImageOpacity.value = Math.round(img.opacity * 100);
     dieImageTrim.checked = img.autoTrim;
+    dieImageFitBtn.setAttribute('aria-pressed', String(img.fit !== 'custom'));
   }
 
   // The GDS box (µm) the image's content is mapped onto: the die outline
@@ -2883,10 +3647,11 @@ function cqcDefectMapApp() {
     return { x0: centerXUm - halfWUm, x1: centerXUm + halfWUm, y0: centerYUm - halfHUm, y1: centerYUm + halfHUm };
   }
 
-  // Appends the <image> (inside the rotating group, so it turns with the
-  // map) and refreshes the extent fields + status line.
+  // Appends the <image> (inside the transformed group, so it rotates and
+  // mirrors with the map) and refreshes the extent fields + status line.
   function drawDieImage(group, ext, toPx, toPy, pxPerUm) {
     const img = state.dieImage;
+    dieImageFitBtn.setAttribute('aria-pressed', String(img.fit !== 'custom'));
     const box = img.autoTrim ? img.trim : { l: 0, t: 0, r: 1, b: 1 };
     // Content box -> GDS extent; the trimmed margins extend past it in
     // proportion, so the whole picture is drawn and only its content lines up.
@@ -2900,8 +3665,8 @@ function cqcDefectMapApp() {
       preserveAspectRatio: 'none', opacity: img.opacity,
     });
     // Trimmed margins aren't part of the die -- clip them away so only the
-    // layout itself shows (both live in the rotating group, so the clip
-    // rotates with it).
+    // layout itself shows (both live in the transformed group, so the clip
+    // rotates and mirrors with it).
     if (img.autoTrim) {
       const clip = svgEl('clipPath', { id: 'dieBgImageClip' });
       clip.appendChild(svgEl('rect', {
@@ -2926,12 +3691,27 @@ function cqcDefectMapApp() {
       + (img.fit === 'custom' ? ' · placed at the typed GDS edges' : ' · fitted to the die outline')
       + ` · ${(pxPerUm > 0 ? (ext.x1 - ext.x0) / contentW : 0).toFixed(2)} µm/px`;
     let warn = false;
+    let action = null;
     if (mismatch > 0.03) {
       warn = true;
       text += ` — ⚠ image shape ${imageAspect.toFixed(3)} vs GDS box ${gdsAspect.toFixed(3)} (${(mismatch * 100).toFixed(0)}% off): it is being stretched. `
         + (img.autoTrim ? 'Check Die Size, or turn off Auto-trim if the margins are part of the die.' : 'Check Die Size, or turn on Auto-trim to cut the margins.');
+      if (img.fit !== 'custom' && Number.isFinite(imageAspect) && imageAspect > 0) {
+        const round2 = (v) => Math.max(0.1, Math.round(v * 100) / 100);
+        const targetX = imageAspect > gdsAspect ? round2(state.dieSizeY * imageAspect) : state.dieSizeX;
+        const targetY = imageAspect < gdsAspect ? round2(state.dieSizeX / imageAspect) : state.dieSizeY;
+        action = {
+          label: `Set Die Size to ${targetX}×${targetY} mm`,
+          onClick: () => {
+            dieSizeXInput.value = targetX;
+            dieSizeYInput.value = targetY;
+            readInputs();
+            render();
+          },
+        };
+      }
     }
-    setDieImageStatus(text, warn);
+    setDieImageStatus(text, warn, action);
   }
 
   dieImageBtn.addEventListener('click', () => dieImageInput.click());
@@ -3003,7 +3783,7 @@ function cqcDefectMapApp() {
   const SNAPSHOT_INPUT_IDS = [
     'waferSize', 'dieSizeX', 'dieSizeY', 'scribeLane', 'edgeExclusion', 'centerOffsetX', 'centerOffsetY',
     'notchDir', 'gdsOffsetX', 'gdsOffsetY', 'dieRotation', 'gridLineColor',
-    'zoneScheme', 'zoneRings', 'zoneSectors', 'zoneRankBy',
+    'zoneScheme', 'zoneRings', 'zoneSectors', 'zoneRankBy', 'histSort',
   ];
   const SNAPSHOT_TAG = ' · offline snapshot saved ';
 
@@ -3030,15 +3810,21 @@ function cqcDefectMapApp() {
         gdsCalibratedCenterXUm: state.gdsCalibratedCenterXUm,
         gdsCalibratedCenterYUm: state.gdsCalibratedCenterYUm,
         showCoordNumbers: state.showCoordNumbers,
+        dieMirrorH: state.dieMirrorH,
+        dieMirrorV: state.dieMirrorV,
         dieImage: state.dieImage,
         paretoColumn: state.paretoColumn,
         paretoGroupColumn: state.paretoGroupColumn,
+        histColumn: state.histColumn,
+        histGroupColumn: state.histGroupColumn,
         trendColumn: state.trendColumn,
         selection: keepSelection ? [...state.selectedDefects] : [],
         paretoPick: keepSelection && state.paretoPick
           ? { base: state.paretoPick.base ? [...state.paretoPick.base] : null, labels: [...state.paretoPick.labels] } : null,
         zonePick: keepSelection && state.zonePick
           ? { base: state.zonePick.base ? [...state.zonePick.base] : null, zoneId: state.zonePick.zoneId, name: state.zonePick.name } : null,
+        histPick: keepSelection && state.histPick
+          ? { base: state.histPick.base ? [...state.histPick.base] : null, keys: [...state.histPick.keys] } : null,
       },
     };
     // Keep "</script>" and line separators from ending/breaking the inline
@@ -3105,10 +3891,15 @@ function cqcDefectMapApp() {
     state.gridLineColor = gridLineColorInput.value;
     state.showCoordNumbers = s.showCoordNumbers !== false;
     toggleCoordNumbersBtn.setAttribute('aria-pressed', String(state.showCoordNumbers));
+    state.dieMirrorH = !!s.dieMirrorH;
+    state.dieMirrorV = !!s.dieMirrorV;
+    dieMirrorHBtn.setAttribute('aria-pressed', String(state.dieMirrorH));
+    dieMirrorVBtn.setAttribute('aria-pressed', String(state.dieMirrorV));
     state.zoneScheme = zoneSchemeSel.value;
     state.zoneRings = Number(zoneRingsSel.value);
     state.zoneSectors = Number(zoneSectorsSel.value);
     state.zoneRankBy = zoneRankBySel.value;
+    state.histSort = histSortSel.value === 'count' ? 'count' : 'value';
     state.dieImage = s.dieImage && s.dieImage.src ? s.dieImage : null;
     syncDieImageControls();
     state.gdsCalibratedCenterXUm = s.gdsCalibratedCenterXUm ?? null;
@@ -3117,6 +3908,8 @@ function cqcDefectMapApp() {
     // still exists in the loaded headers.
     state.paretoColumn = s.paretoColumn || null;
     state.paretoGroupColumn = s.paretoGroupColumn || '';
+    state.histColumn = s.histColumn || null;
+    state.histGroupColumn = s.histGroupColumn || '';
     state.trendColumn = s.trendColumn || null;
     if (s.theme === 'dark' || s.theme === 'light') applyTheme(s.theme);
 
@@ -3133,7 +3926,9 @@ function cqcDefectMapApp() {
         ? { base: s.paretoPick.base ? new Set(s.paretoPick.base) : null, labels: new Set(s.paretoPick.labels) } : null;
       state.zonePick = s.zonePick
         ? { base: s.zonePick.base ? new Set(s.zonePick.base) : null, zoneId: s.zonePick.zoneId, name: s.zonePick.name } : null;
-      refreshSelectionViews({ keepParetoPick: true, keepZonePick: true });
+      state.histPick = s.histPick
+        ? { base: s.histPick.base ? new Set(s.histPick.base) : null, keys: new Set(s.histPick.keys) } : null;
+      refreshSelectionViews({ keepParetoPick: true, keepZonePick: true, keepHistPick: true });
     }
   }
 
@@ -3160,6 +3955,7 @@ function cqcDefectMapApp() {
     updateDieSizeHint();
     if (state.records.length) renderDieDetail();
     renderZonal();
+    renderHistogram();
     renderPareto();
     renderTrend();
   }
