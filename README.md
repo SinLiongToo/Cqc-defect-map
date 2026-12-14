@@ -493,8 +493,8 @@ What the build does (`build/build-standalone.mjs`):
 impossible — anything a browser can run can, with effort, be read back.
 It stops casual copying, not a determined reverse-engineer. Object
 property names (e.g. `selectedDefects`) and on-screen text stay readable.
-`dist/` and `node_modules/` are git-ignored, so built files never end up in
-the repository.
+`node_modules/` is git-ignored; `dist/` is tracked so built standalone HTML
+files can be committed and shared directly from the repository.
 
 ## Local development
 
