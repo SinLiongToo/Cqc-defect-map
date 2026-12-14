@@ -476,7 +476,15 @@ build/build-standalone.mjs  (npm run build -> dist/, see below)
 package.json                (build tooling only)
 sample-data/sample_defects.csv
 sample-data/sample_defects.xlsx
+AGENTS.md                   (rules for AI coding tools; CLAUDE.md imports it)
+docs/PROJECT_MEMORY.md      (facts / decisions / gotchas shared between AI tools)
 ```
+
+AI tools (Claude Code, Google Antigravity) don't share their private
+memories, so the shared memory lives in the repo: `AGENTS.md` holds the
+working rules and `docs/PROJECT_MEMORY.md` the durable facts, decisions and
+gotchas. Both tools read them before starting and append to the memory file
+after learning something new.
 
 ## Standalone build (share one file, no link)
 
