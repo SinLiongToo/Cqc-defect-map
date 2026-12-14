@@ -257,12 +257,14 @@ Everything runs in the browser — the file never leaves your machine.
   filled in as zero. Beyond 12 points, most x-axis text labels are thinned
   out to stay legible; every point is still plotted and shows its exact
   date/count on hover.
-- **Year / Month date filter**: whenever a loaded file has one or more
-  date columns, a compact **Date Filter** bar sits at the top of the main
-  area (staying accessible even with the sidebar hidden). Pick the date
-  **Column**, **Year**, and/or **Month** (automatically narrowed to years
-  and months present in the data, using the same multi-format date parser
-  as the Trend chart) to filter *all* views at once — Wafer Map, Die
+- **Year / Month date filter (multi-select)**: whenever a loaded file has
+  one or more date columns, a compact **Date Filter** bar sits at the top of
+  the main area (staying accessible even with the sidebar hidden). Pick the
+  date **Column** and check one or more **Years** and/or **Months** from
+  multi-select checkbox menus (each option shows its defect count, with
+  **Select all** / **Clear** shortcuts, and months automatically narrow to
+  those present in the selected year(s) using the same multi-format date
+  parser as the Trend chart) to filter *all* views at once — Wafer Map, Die
   Defect Map, Summary stats, Zonal Analysis, Histogram, Pareto, and Trend —
   while keeping Die Size suggestions and categorical group colors stable;
   click **Reset** to return to all dates. Preserved in offline HTML

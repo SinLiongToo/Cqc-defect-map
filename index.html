@@ -235,6 +235,43 @@ code { font-family: var(--font-mono); }
 .date-filter-status { margin-left: auto; font-family: var(--font-mono); }
 .date-filter-status strong { color: var(--accent); }
 .date-filter-clear { padding: 4px 10px; font-size: 12px; }
+.multi-select { position: relative; display: inline-block; }
+button.multi-select-btn {
+  display: inline-block; width: auto; min-width: 112px; max-width: 220px;
+  padding: 6px 26px 6px 8px; font-size: 12px; line-height: 1.25;
+  text-align: left; cursor: pointer; position: relative;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+button.multi-select-btn::after {
+  content: ""; position: absolute; right: 9px; top: 50%; width: 6px; height: 6px;
+  border-right: 1.5px solid var(--text-muted); border-bottom: 1.5px solid var(--text-muted);
+  transform: translateY(-65%) rotate(45deg); pointer-events: none;
+}
+button.multi-select-btn.has-selection { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+button.multi-select-btn:disabled { cursor: not-allowed; opacity: 0.6; }
+.multi-select-menu {
+  position: absolute; top: calc(100% + 4px); left: 0; min-width: 176px; max-width: 250px;
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: 8px; box-shadow: var(--shadow); z-index: 55; font-size: 12px;
+}
+.multi-select-actions {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 5px 10px; border-bottom: 1px solid var(--border-soft);
+}
+.multi-select-action {
+  background: none; border: none; padding: 2px 4px; cursor: pointer;
+  color: var(--accent); font-size: 11px; font-weight: 600; font-family: inherit;
+}
+.multi-select-action:hover { text-decoration: underline; }
+.multi-select-list { max-height: 220px; overflow-y: auto; padding: 4px 0; }
+.multi-select-opt {
+  display: flex; align-items: center; gap: 8px; padding: 5px 10px;
+  cursor: pointer; color: var(--text); font-family: var(--font-mono); white-space: nowrap;
+}
+.multi-select-opt:hover { background: var(--accent-soft); }
+.multi-select-opt input[type="checkbox"] { accent-color: var(--accent); margin: 0; cursor: pointer; flex-shrink: 0; }
+.multi-select-count { margin-left: auto; color: var(--text-muted); font-size: 11px; }
+.multi-select-empty { padding: 7px 10px; color: var(--text-muted); font-style: italic; }
 .stage-card {
   background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow); padding: 18px; min-width: 0;
@@ -668,18 +705,20 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
           <span class="muted small">Column</span>
           <select id="dateFilterColumn" class="calib-input calib-select" aria-label="Date filter column"></select>
         </label>
-        <label class="gds-calibration">
+        <div class="gds-calibration">
           <span class="muted small">Year</span>
-          <select id="dateFilterYear" class="calib-input calib-select" aria-label="Filter by year">
-            <option value="">All years</option>
-          </select>
-        </label>
-        <label class="gds-calibration">
+          <div class="multi-select" id="dateFilterYearWrap">
+            <button type="button" id="dateFilterYearBtn" class="calib-input multi-select-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Filter by year (multi-select)">All years</button>
+            <div class="multi-select-menu" id="dateFilterYearMenu" hidden role="listbox" aria-multiselectable="true" aria-label="Year filter options"></div>
+          </div>
+        </div>
+        <div class="gds-calibration">
           <span class="muted small">Month</span>
-          <select id="dateFilterMonth" class="calib-input calib-select" aria-label="Filter by month">
-            <option value="">All months</option>
-          </select>
-        </label>
+          <div class="multi-select" id="dateFilterMonthWrap">
+            <button type="button" id="dateFilterMonthBtn" class="calib-input multi-select-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Filter by month (multi-select)">All months</button>
+            <div class="multi-select-menu" id="dateFilterMonthMenu" hidden role="listbox" aria-multiselectable="true" aria-label="Month filter options"></div>
+          </div>
+        </div>
         <span class="muted small date-filter-status" id="dateFilterStatus"></span>
         <button type="button" class="text-btn date-filter-clear" id="dateFilterClearBtn" hidden>Reset</button>
       </section>
@@ -979,7 +1018,7 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
           <li>Upload a defect file (CSV, TSV, or XLSX) at the top of the sidebar — or click the flask icon next to <strong>Defect File</strong> to load mock sample data (an edge-ring cluster, a scratch, an in-die hotspot, and YYWW work weeks) and try every view without a file. The export icon (arrow out of a tray) beside it exports the loaded data as a CSV you can share; it re-loads cleanly here.</li>
           <li><strong>Share offline:</strong> the <strong>&lt;/&gt; file icon</strong> next to <strong>Defect File</strong> saves the whole viewer — with the loaded data, Wafer Setup, chart/zone choices, theme and current selection — as <em>one</em> <code>.html</code> file. Send it to anyone: they just double-click it, no install and no internet needed, and every map and chart stays interactive. (Loading a <em>different</em> file inside a saved snapshot needs internet once, for the CSV/XLSX parser.)</li>
           <li>Set <strong>Wafer Size</strong>, <strong>Die Size</strong>, and <strong>Notch Direction</strong> to match your data — before or after uploading, both work. Click the <strong>sidebar icon</strong> at the top-left of the header at any time to hide or show the left sidebar and expand the charts to full width.</li>
-          <li><strong>Date Filter (Year / Month):</strong> when the loaded file has any date column, a compact <strong>Date Filter</strong> bar appears above the maps — pick a date column, <strong>Year</strong>, and/or <strong>Month</strong> to filter every view at once (Wafer Map, Die Defect Map, Summary, Zonal Analysis, Histogram, Pareto, and Trend), with a <strong>Reset</strong> button to return to all dates.</li>
+          <li><strong>Date Filter (Year / Month):</strong> when the loaded file has any date column, a compact <strong>Date Filter</strong> bar appears above the maps — pick a date column and check one or more <strong>Years</strong> and/or <strong>Months</strong> (each showing its defect count, with <strong>Select all</strong> / <strong>Clear</strong> actions) to filter every view at once (Wafer Map, Die Defect Map, Summary, Zonal Analysis, Histogram, Pareto, and Trend), with a <strong>Reset</strong> button to return to all dates.</li>
           <li>Hover a die on the wafer map for its coordinate. Clicking a wafer die highlights its <em>entire</em> set of defects; clicking a dot on the die defect map highlights just that <em>one</em> defect. Ctrl/Cmd/Shift-click, or -drag a box, on either map to add more to the selection; click empty space to clear it.</li>
           <li><strong>Die layout background:</strong> on the Die Defect Map, click <strong>Background image</strong> (or drop an image on the map) to put a die layout / GDS screenshot behind the defect dots. It is placed in GDS coordinates automatically: plain-colored margins around the die are detected and trimmed (<strong>Auto-trim margins</strong>), and the remaining content is fitted exactly onto the die outline, so GDS-X/Y = 0 is the image's lower-left corner and Die Size its upper-right. If the image covers a different area, type its edges in <strong>Image X / Image Y</strong> (µm); <strong>Fit to die</strong> re-links it to Die Size. A warning (with a one-click button to match Die Size to the image's shape) appears if the image would be stretched. It rotates and mirrors with the map and is kept in saved offline HTML files.</li>
           <li>Use <strong>Rotation</strong> (0°/90°/180°/270°) and <strong>Mirror</strong> (<strong>H</strong> horizontal / <strong>V</strong> vertical) on the Die Defect Map to match a die's physical or backside orientation, and use <strong>Wafer Center</strong> / <strong>GDS Origin Offset</strong> (with their auto-calibrate icons) if the map doesn't line up with your data.</li>
@@ -1041,7 +1080,7 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
   <footer class="app-footer">
     <span class="muted small">Runs entirely in your browser — no data leaves your machine.</span>
     <span class="muted small app-credit">Created by Masa Tu, 2026.1.15</span>
-    <span class="muted small" id="appVersionInfo">Version v1.8.0 · Updated 2026-12-14 14:00 (UTC+8)</span>
+    <span class="muted small" id="appVersionInfo">Version v1.8.1 · Updated 2026-12-14 15:37 (UTC+8)</span>
   </footer>
 </div>
 

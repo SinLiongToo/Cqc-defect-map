@@ -17,8 +17,8 @@ function cqcDefectMapApp() {
   // Bumped by hand on each ship (see the "ship" skill) -- there's no build
   // step to derive this from automatically, so it's the one thing that has
   // to be remembered and edited alongside a release rather than computed.
-  const APP_VERSION = 'v1.8.0';
-  const APP_UPDATED = '2026-12-14 14:00 (UTC+8)';
+  const APP_VERSION = 'v1.8.1';
+  const APP_UPDATED = '2026-12-14 15:37 (UTC+8)';
   const WAFER_DIAMETER_MM = { 8: 200, 12: 300 };
   const NOTCH_ANGLE_DEG = { down: 0, right: 90, up: 180, left: 270 };
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -94,9 +94,9 @@ function cqcDefectMapApp() {
     trendColumns: [],   // headers whose name contains "date" (case-insensitive), offered by the Trend chart
     trendColumn: null,  // currently selected header for the Trend chart
     trendDateFormat: 'source', // X-axis label format: 'source' (match file) | 'iso' (YYYY-MM-DD / YYYY-Www)
-    dateFilterColumn: null, // date column driving the global Year/Month filter
-    dateFilterYear: '',     // '' = all years, or '2025'
-    dateFilterMonth: '',    // '' = all months, or '1'..'12'
+    dateFilterColumn: null,      // date column driving the global Year/Month filter
+    dateFilterYears: new Set(),  // empty = all years, or Set of '2025', ...
+    dateFilterMonths: new Set(), // empty = all months, or Set of '1'..'12'
     sidebarCollapsed: false, // desktop left-sidebar visibility toggle
     zoneScheme: 'ring', // zonal analysis layout: 'ring' | 'sector' | 'ringSector'
     zoneRings: 4,       // equal-area radial rings (3-5)
@@ -214,8 +214,12 @@ function cqcDefectMapApp() {
   const sidebarBackdrop = el('sidebarBackdrop');
   const dateFilterBar = el('dateFilterBar');
   const dateFilterColumnSel = el('dateFilterColumn');
-  const dateFilterYearSel = el('dateFilterYear');
-  const dateFilterMonthSel = el('dateFilterMonth');
+  const dateFilterYearWrap = el('dateFilterYearWrap');
+  const dateFilterYearBtn = el('dateFilterYearBtn');
+  const dateFilterYearMenu = el('dateFilterYearMenu');
+  const dateFilterMonthWrap = el('dateFilterMonthWrap');
+  const dateFilterMonthBtn = el('dateFilterMonthBtn');
+  const dateFilterMonthMenu = el('dateFilterMonthMenu');
   const dateFilterStatus = el('dateFilterStatus');
   const dateFilterClearBtn = el('dateFilterClearBtn');
   const helpBtn = el('helpBtn');
@@ -903,13 +907,120 @@ function cqcDefectMapApp() {
 
   /* ===================== Global Year / Month date filter ===================== */
   const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  let dateFilterYearItems = [];
+  let dateFilterMonthItems = [];
+
+  function setMultiSelectOpen(btnEl, menuEl, open) {
+    menuEl.hidden = !open;
+    btnEl.setAttribute('aria-expanded', String(open));
+  }
+
+  function closeDateFilterMenus() {
+    setMultiSelectOpen(dateFilterYearBtn, dateFilterYearMenu, false);
+    setMultiSelectOpen(dateFilterMonthBtn, dateFilterMonthMenu, false);
+  }
+
+  function updateMultiSelectButton(btnEl, items, selected, { allLabel, unitPlural, formatShort }) {
+    btnEl.disabled = items.length === 0;
+    if (!selected.size) {
+      btnEl.textContent = allLabel;
+      btnEl.title = allLabel;
+      btnEl.classList.remove('has-selection');
+      return;
+    }
+    const chosen = items.filter((it) => selected.has(it.value));
+    const fullTitle = chosen.map((it) => it.label).join(', ');
+    if (chosen.length === 1) {
+      btnEl.textContent = chosen[0].label;
+    } else if (chosen.length <= 3) {
+      btnEl.textContent = chosen.map((it) => (formatShort ? formatShort(it) : it.label)).join(', ');
+    } else {
+      btnEl.textContent = `${chosen.length} ${unitPlural}`;
+    }
+    btnEl.title = fullTitle;
+    btnEl.classList.add('has-selection');
+  }
+
+  function syncMultiSelectCheckboxes(menuEl, selected) {
+    for (const cb of menuEl.querySelectorAll('input[type="checkbox"]')) {
+      cb.checked = selected.has(cb.value);
+    }
+  }
+
+  function renderMultiSelectMenu(menuEl, btnEl, { items, selected, allLabel, unitPlural, formatShort, onChange }) {
+    menuEl.innerHTML = '';
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'multi-select-empty';
+      empty.textContent = 'No dates';
+      menuEl.appendChild(empty);
+      updateMultiSelectButton(btnEl, items, selected, { allLabel, unitPlural, formatShort });
+      return;
+    }
+    const actions = document.createElement('div');
+    actions.className = 'multi-select-actions';
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'multi-select-action';
+    allBtn.textContent = 'Select all';
+    allBtn.addEventListener('click', () => {
+      selected.clear();
+      for (const it of items) selected.add(it.value);
+      syncMultiSelectCheckboxes(menuEl, selected);
+      updateMultiSelectButton(btnEl, items, selected, { allLabel, unitPlural, formatShort });
+      onChange();
+    });
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'multi-select-action';
+    clearBtn.textContent = 'Clear';
+    clearBtn.addEventListener('click', () => {
+      if (!selected.size) return;
+      selected.clear();
+      syncMultiSelectCheckboxes(menuEl, selected);
+      updateMultiSelectButton(btnEl, items, selected, { allLabel, unitPlural, formatShort });
+      onChange();
+    });
+    actions.appendChild(allBtn);
+    actions.appendChild(clearBtn);
+    menuEl.appendChild(actions);
+
+    const list = document.createElement('div');
+    list.className = 'multi-select-list';
+    for (const it of items) {
+      const row = document.createElement('label');
+      row.className = 'multi-select-opt';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = it.value;
+      cb.checked = selected.has(it.value);
+      cb.addEventListener('change', () => {
+        if (cb.checked) selected.add(it.value);
+        else selected.delete(it.value);
+        updateMultiSelectButton(btnEl, items, selected, { allLabel, unitPlural, formatShort });
+        onChange();
+      });
+      const text = document.createElement('span');
+      text.textContent = it.label;
+      const cnt = document.createElement('span');
+      cnt.className = 'multi-select-count';
+      cnt.textContent = it.count.toLocaleString();
+      row.appendChild(cb);
+      row.appendChild(text);
+      row.appendChild(cnt);
+      list.appendChild(row);
+    }
+    menuEl.appendChild(list);
+    updateMultiSelectButton(btnEl, items, selected, { allLabel, unitPlural, formatShort });
+  }
 
   function populateDateFilter() {
+    closeDateFilterMenus();
     if (!state.allRecords.length || !state.trendColumns.length) {
       dateFilterBar.hidden = true;
       state.dateFilterColumn = null;
-      state.dateFilterYear = '';
-      state.dateFilterMonth = '';
+      state.dateFilterYears = new Set();
+      state.dateFilterMonths = new Set();
       return;
     }
     dateFilterBar.hidden = false;
@@ -923,14 +1034,13 @@ function cqcDefectMapApp() {
       dateFilterColumnSel.appendChild(opt);
     }
     dateFilterColumnSel.value = state.dateFilterColumn;
-    refreshDateFilterOptions();
+    refreshDateFilterOptions({ rebuildYears: true });
   }
 
-  function refreshDateFilterOptions() {
+  function refreshDateFilterOptions({ rebuildYears = true } = {}) {
     const col = state.dateFilterColumn;
-    const years = new Set();
-    const monthsByYear = new Map(); // '' (all) and String(year) -> Set<month 1..12>
-    monthsByYear.set('', new Set());
+    const yearCounts = new Map();        // year -> count
+    const monthCountsByYear = new Map(); // year -> Map<month, count>
     if (col) {
       const mdOrder = detectSlashDateOrder(state.allRecords, col);
       for (const rec of state.allRecords) {
@@ -938,41 +1048,81 @@ function cqcDefectMapApp() {
         if (raw === null || raw === undefined || String(raw).trim() === '') continue;
         const parsed = parseTrendValue(raw, mdOrder);
         if (!parsed) continue;
-        const yKey = String(parsed.year);
-        years.add(parsed.year);
-        monthsByYear.get('').add(parsed.month);
-        if (!monthsByYear.has(yKey)) monthsByYear.set(yKey, new Set());
-        monthsByYear.get(yKey).add(parsed.month);
+        yearCounts.set(parsed.year, (yearCounts.get(parsed.year) || 0) + 1);
+        let mMap = monthCountsByYear.get(parsed.year);
+        if (!mMap) { mMap = new Map(); monthCountsByYear.set(parsed.year, mMap); }
+        mMap.set(parsed.month, (mMap.get(parsed.month) || 0) + 1);
       }
     }
-    const sortedYears = [...years].sort((a, b) => a - b);
-    dateFilterYearSel.innerHTML = '<option value="">All years</option>';
-    for (const y of sortedYears) {
-      const opt = document.createElement('option');
-      opt.value = String(y);
-      opt.textContent = String(y);
-      dateFilterYearSel.appendChild(opt);
+    const sortedYears = [...yearCounts.keys()].sort((a, b) => a - b);
+    const validYearSet = new Set(sortedYears.map(String));
+    for (const y of [...state.dateFilterYears]) {
+      if (!validYearSet.has(y)) state.dateFilterYears.delete(y);
     }
-    if (!sortedYears.map(String).includes(state.dateFilterYear)) state.dateFilterYear = '';
-    dateFilterYearSel.value = state.dateFilterYear;
+    dateFilterYearItems = sortedYears.map((y) => ({
+      value: String(y),
+      label: String(y),
+      count: yearCounts.get(y),
+    }));
+    const yearOpts = {
+      items: dateFilterYearItems,
+      selected: state.dateFilterYears,
+      allLabel: 'All years',
+      unitPlural: 'years',
+      onChange: () => {
+        refreshDateFilterOptions({ rebuildYears: false });
+        applyDateFilter();
+      },
+    };
+    if (rebuildYears) {
+      renderMultiSelectMenu(dateFilterYearMenu, dateFilterYearBtn, yearOpts);
+    } else {
+      syncMultiSelectCheckboxes(dateFilterYearMenu, state.dateFilterYears);
+      updateMultiSelectButton(dateFilterYearBtn, dateFilterYearItems, state.dateFilterYears, yearOpts);
+    }
 
-    const validMonths = [...(monthsByYear.get(state.dateFilterYear) || [])].sort((a, b) => a - b);
-    dateFilterMonthSel.innerHTML = '<option value="">All months</option>';
-    for (const m of validMonths) {
-      const opt = document.createElement('option');
-      opt.value = String(m);
-      opt.textContent = `${String(m).padStart(2, '0')} (${MONTH_LABELS[m - 1]})`;
-      dateFilterMonthSel.appendChild(opt);
+    // Aggregate valid months across selected years (or all years when none selected).
+    const activeYears = state.dateFilterYears.size
+      ? sortedYears.filter((y) => state.dateFilterYears.has(String(y)))
+      : sortedYears;
+    const monthCounts = new Map();
+    for (const y of activeYears) {
+      const mMap = monthCountsByYear.get(y);
+      if (!mMap) continue;
+      for (const [m, c] of mMap.entries()) {
+        monthCounts.set(m, (monthCounts.get(m) || 0) + c);
+      }
     }
-    if (!validMonths.map(String).includes(state.dateFilterMonth)) state.dateFilterMonth = '';
-    dateFilterMonthSel.value = state.dateFilterMonth;
+    const sortedMonths = [...monthCounts.keys()].sort((a, b) => a - b);
+    const validMonthSet = new Set(sortedMonths.map(String));
+    for (const m of [...state.dateFilterMonths]) {
+      if (!validMonthSet.has(m)) state.dateFilterMonths.delete(m);
+    }
+    dateFilterMonthItems = sortedMonths.map((m) => ({
+      value: String(m),
+      label: `${String(m).padStart(2, '0')} (${MONTH_LABELS[m - 1]})`,
+      shortLabel: MONTH_LABELS[m - 1],
+      count: monthCounts.get(m),
+    }));
+    renderMultiSelectMenu(dateFilterMonthMenu, dateFilterMonthBtn, {
+      items: dateFilterMonthItems,
+      selected: state.dateFilterMonths,
+      allLabel: 'All months',
+      unitPlural: 'months',
+      formatShort: (it) => it.shortLabel,
+      onChange: () => applyDateFilter(),
+    });
   }
 
   function applyDateFilter({ renderAfter = true } = {}) {
     const col = state.dateFilterColumn;
-    const wantYear = state.dateFilterYear ? Number(state.dateFilterYear) : null;
-    const wantMonth = state.dateFilterMonth ? Number(state.dateFilterMonth) : null;
-    const isFiltered = !!(col && (wantYear !== null || wantMonth !== null));
+    const wantYears = state.dateFilterYears.size
+      ? new Set([...state.dateFilterYears].map(Number))
+      : null;
+    const wantMonths = state.dateFilterMonths.size
+      ? new Set([...state.dateFilterMonths].map(Number))
+      : null;
+    const isFiltered = !!(col && (wantYears !== null || wantMonths !== null));
 
     let active = state.allRecords;
     if (isFiltered) {
@@ -982,8 +1132,8 @@ function cqcDefectMapApp() {
         if (raw === null || raw === undefined || String(raw).trim() === '') return false;
         const parsed = parseTrendValue(raw, mdOrder);
         if (!parsed) return false;
-        if (wantYear !== null && parsed.year !== wantYear) return false;
-        if (wantMonth !== null && parsed.month !== wantMonth) return false;
+        if (wantYears !== null && !wantYears.has(parsed.year)) return false;
+        if (wantMonths !== null && !wantMonths.has(parsed.month)) return false;
         return true;
       });
     }
@@ -1024,24 +1174,45 @@ function cqcDefectMapApp() {
     }
   }
 
+  dateFilterYearBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opening = dateFilterYearMenu.hidden;
+    setMultiSelectOpen(dateFilterMonthBtn, dateFilterMonthMenu, false);
+    setMultiSelectOpen(dateFilterYearBtn, dateFilterYearMenu, opening);
+  });
+  dateFilterMonthBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opening = dateFilterMonthMenu.hidden;
+    setMultiSelectOpen(dateFilterYearBtn, dateFilterYearMenu, false);
+    setMultiSelectOpen(dateFilterMonthBtn, dateFilterMonthMenu, opening);
+  });
+  dateFilterYearMenu.addEventListener('click', (e) => e.stopPropagation());
+  dateFilterMonthMenu.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', (e) => {
+    if (!dateFilterYearMenu.hidden && !dateFilterYearWrap.contains(e.target)) {
+      setMultiSelectOpen(dateFilterYearBtn, dateFilterYearMenu, false);
+    }
+    if (!dateFilterMonthMenu.hidden && !dateFilterMonthWrap.contains(e.target)) {
+      setMultiSelectOpen(dateFilterMonthBtn, dateFilterMonthMenu, false);
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && (!dateFilterYearMenu.hidden || !dateFilterMonthMenu.hidden)) {
+      closeDateFilterMenus();
+    }
+  });
+
   dateFilterColumnSel.addEventListener('change', () => {
+    closeDateFilterMenus();
     state.dateFilterColumn = dateFilterColumnSel.value || null;
-    refreshDateFilterOptions();
-    applyDateFilter();
-  });
-  dateFilterYearSel.addEventListener('change', () => {
-    state.dateFilterYear = dateFilterYearSel.value;
-    refreshDateFilterOptions();
-    applyDateFilter();
-  });
-  dateFilterMonthSel.addEventListener('change', () => {
-    state.dateFilterMonth = dateFilterMonthSel.value;
+    refreshDateFilterOptions({ rebuildYears: true });
     applyDateFilter();
   });
   dateFilterClearBtn.addEventListener('click', () => {
-    state.dateFilterYear = '';
-    state.dateFilterMonth = '';
-    refreshDateFilterOptions();
+    closeDateFilterMenus();
+    state.dateFilterYears.clear();
+    state.dateFilterMonths.clear();
+    refreshDateFilterOptions({ rebuildYears: true });
     applyDateFilter();
   });
 
@@ -4135,8 +4306,8 @@ function cqcDefectMapApp() {
         histGroupColumn: state.histGroupColumn,
         trendColumn: state.trendColumn,
         dateFilterColumn: state.dateFilterColumn,
-        dateFilterYear: state.dateFilterYear,
-        dateFilterMonth: state.dateFilterMonth,
+        dateFilterYears: [...state.dateFilterYears],
+        dateFilterMonths: [...state.dateFilterMonths],
         sidebarCollapsed: state.sidebarCollapsed,
         selection: keepSelection ? [...state.selectedDefects] : [],
         paretoPick: keepSelection && state.paretoPick
@@ -4234,8 +4405,14 @@ function cqcDefectMapApp() {
     state.histGroupColumn = s.histGroupColumn || '';
     state.trendColumn = s.trendColumn || null;
     state.dateFilterColumn = s.dateFilterColumn || null;
-    state.dateFilterYear = s.dateFilterYear ? String(s.dateFilterYear) : '';
-    state.dateFilterMonth = s.dateFilterMonth ? String(s.dateFilterMonth) : '';
+    state.dateFilterYears = new Set(
+      Array.isArray(s.dateFilterYears) ? s.dateFilterYears.map(String)
+        : (s.dateFilterYear ? [String(s.dateFilterYear)] : [])
+    );
+    state.dateFilterMonths = new Set(
+      Array.isArray(s.dateFilterMonths) ? s.dateFilterMonths.map(String)
+        : (s.dateFilterMonth ? [String(s.dateFilterMonth)] : [])
+    );
     if (s.theme === 'dark' || s.theme === 'light') applyTheme(s.theme);
 
     const headers = embed.data.headers;
