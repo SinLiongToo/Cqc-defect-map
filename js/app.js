@@ -17,8 +17,8 @@ function cqcDefectMapApp() {
   // Bumped by hand on each ship (see the "ship" skill) -- there's no build
   // step to derive this from automatically, so it's the one thing that has
   // to be remembered and edited alongside a release rather than computed.
-  const APP_VERSION = 'v1.7.0';
-  const APP_UPDATED = '2026-12-14 10:09 (UTC+8)';
+  const APP_VERSION = 'v1.8.0';
+  const APP_UPDATED = '2026-12-14 14:00 (UTC+8)';
   const WAFER_DIAMETER_MM = { 8: 200, 12: 300 };
   const NOTCH_ANGLE_DEG = { down: 0, right: 90, up: 180, left: 270 };
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -59,7 +59,8 @@ function cqcDefectMapApp() {
     gridLineColor: '#ff3b3b', // defaults to red; user can repick via the Grid Color input
     showCoordNumbers: true,   // toggles the die defect map's ruler tick-value labels
     notch: 'down',
-    records: [],             // [{recId, dieX, dieY, gdsX, gdsY, raw:{...}}]
+    allRecords: [],          // all parsed defect rows (unfiltered)
+    records: [],             // active rows after the Year/Month date filter
     recordsById: new Map(),  // recId -> record, for O(1) lookup
     defectsByDie: new Map(), // key "x,y" -> records[]
     // Selection is tracked per individual defect (recId), not per die, so the
@@ -92,6 +93,11 @@ function cqcDefectMapApp() {
     paretoGroupColumn: '', // currently selected header to stack/split each Pareto bar by; '' = no grouping
     trendColumns: [],   // headers whose name contains "date" (case-insensitive), offered by the Trend chart
     trendColumn: null,  // currently selected header for the Trend chart
+    trendDateFormat: 'source', // X-axis label format: 'source' (match file) | 'iso' (YYYY-MM-DD / YYYY-Www)
+    dateFilterColumn: null, // date column driving the global Year/Month filter
+    dateFilterYear: '',     // '' = all years, or '2025'
+    dateFilterMonth: '',    // '' = all months, or '1'..'12'
+    sidebarCollapsed: false, // desktop left-sidebar visibility toggle
     zoneScheme: 'ring', // zonal analysis layout: 'ring' | 'sector' | 'ringSector'
     zoneRings: 4,       // equal-area radial rings (3-5)
     zoneSectors: 4,     // angular sectors (4 quadrants or 8 octants)
@@ -202,9 +208,16 @@ function cqcDefectMapApp() {
   const themeToggle = el('themeToggle');
   const themeIconMoon = el('themeIconMoon');
   const themeIconSun = el('themeIconSun');
+  const appLayout = el('appLayout');
   const sidebarToggle = el('sidebarToggle');
   const sidebar = el('sidebar');
   const sidebarBackdrop = el('sidebarBackdrop');
+  const dateFilterBar = el('dateFilterBar');
+  const dateFilterColumnSel = el('dateFilterColumn');
+  const dateFilterYearSel = el('dateFilterYear');
+  const dateFilterMonthSel = el('dateFilterMonth');
+  const dateFilterStatus = el('dateFilterStatus');
+  const dateFilterClearBtn = el('dateFilterClearBtn');
   const helpBtn = el('helpBtn');
   const helpModal = el('helpModal');
   const closeHelpModal = el('closeHelpModal');
@@ -243,6 +256,7 @@ function cqcDefectMapApp() {
   const trendCard = el('trendCard');
   const trendColumnInput = el('trendColumnInput');
   const trendColumnList = el('trendColumnList');
+  const trendDateFormatSel = el('trendDateFormat');
   const trendSvg = el('trendSvg');
   const trendEmptyState = el('trendEmptyState');
   const trendExcludedNote = el('trendExcludedNote');
@@ -464,13 +478,24 @@ function cqcDefectMapApp() {
     applyTheme(current === 'dark' ? 'light' : 'dark');
   });
 
-  /* ===================== Mobile sidebar ===================== */
+  /* ===================== Sidebar toggle (desktop + mobile) ===================== */
+  const mobileSidebarMq = window.matchMedia('(max-width: 900px)');
   function setSidebarOpen(open) {
     sidebar.classList.toggle('open', open);
     sidebarBackdrop.classList.toggle('open', open);
     sidebarToggle.setAttribute('aria-expanded', String(open));
+    sidebarToggle.title = open ? 'Hide sidebar' : 'Show sidebar';
   }
-  sidebarToggle.addEventListener('click', () => setSidebarOpen(!sidebar.classList.contains('open')));
+  function setSidebarCollapsed(collapsed) {
+    state.sidebarCollapsed = !!collapsed;
+    appLayout.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
+    sidebarToggle.setAttribute('aria-expanded', String(!state.sidebarCollapsed));
+    sidebarToggle.title = state.sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar';
+  }
+  sidebarToggle.addEventListener('click', () => {
+    if (mobileSidebarMq.matches) setSidebarOpen(!sidebar.classList.contains('open'));
+    else setSidebarCollapsed(!state.sidebarCollapsed);
+  });
   sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
 
   /* ===================== Tooltip ===================== */
@@ -607,7 +632,10 @@ function cqcDefectMapApp() {
     csvEncodingField.hidden = true;
     if (parserMissing('XLSX')) return;
     const buffer = await readFileAsArrayBuffer(file);
-    const workbook = XLSX.read(buffer, { type: 'array' });
+    // cellDates: true lets SheetJS mark real Excel date cells (t === 'd')
+    // instead of leaking raw serial numbers like 44316 while keeping true
+    // numeric cells (die_X, GDS-X, YYWW work weeks like 2405) as numbers.
+    const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
     if (!workbook.SheetNames.length) {
       throw new Error('Workbook has no sheets.');
     }
@@ -631,6 +659,22 @@ function cqcDefectMapApp() {
     sheetSelect.value = sheetName;
     const sheet = state.workbook.Sheets[sheetName];
     const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: true });
+    const formattedRows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
+    // Replace Date objects from Excel date-formatted cells with the formatted
+    // text Excel displays (e.g. "Friday, April 30, 2021") so tooltips, tables,
+    // Pareto/Histogram, and Trend X-axis all match the workbook instead of
+    // showing serial numbers (44316) or JS Date.toString() timestamps.
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const fRow = formattedRows[i] || {};
+      for (const k of Object.keys(row)) {
+        const v = row[k];
+        if (v instanceof Date && !Number.isNaN(v.getTime())) {
+          const text = fRow[k] !== undefined && fRow[k] !== null ? String(fRow[k]).trim() : '';
+          row[k] = text || `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+        }
+      }
+    }
     const headerRow = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true })[0] || [];
     const headers = headerRow.map((h) => String(h));
     try {
@@ -722,24 +766,10 @@ function cqcDefectMapApp() {
       csvSkippedNote.hidden = true;
     }
 
-    state.records = records;
+    state.allRecords = records;
     exportCsvBtn.disabled = false;
     saveHtmlBtn.disabled = false;
     state.lastParsed = { headers, rows }; // raw parsed rows, embedded by "Save as offline HTML"
-    state.recordsById = new Map();
-    state.defectsByDie = new Map();
-    for (const rec of records) {
-      state.recordsById.set(rec.recId, rec);
-      const key = `${rec.dieX},${rec.dieY}`;
-      if (!state.defectsByDie.has(key)) state.defectsByDie.set(key, []);
-      state.defectsByDie.get(key).push(rec);
-    }
-    // Auto-select the die with the most defects so both maps are populated immediately.
-    let busiestKey = null;
-    let busiestCount = -1;
-    for (const [key, defects] of state.defectsByDie) {
-      if (defects.length > busiestCount) { busiestCount = defects.length; busiestKey = key; }
-    }
     state.selectedDefects = new Set();
     state.paretoPick = null;
     state.zonePick = null;
@@ -749,6 +779,14 @@ function cqcDefectMapApp() {
     populateHistColumnSelect();
     populateHistGroupSelect();
     populateTrendColumnSelect();
+    populateDateFilter();
+    applyDateFilter({ renderAfter: false });
+    // Auto-select the die with the most defects so both maps are populated immediately.
+    let busiestKey = null;
+    let busiestCount = -1;
+    for (const [key, defects] of state.defectsByDie) {
+      if (defects.length > busiestCount) { busiestCount = defects.length; busiestKey = key; }
+    }
     render();
     if (busiestKey) {
       const [bx, by] = busiestKey.split(',').map(Number);
@@ -862,6 +900,150 @@ function cqcDefectMapApp() {
     if (state.trendColumn) trendColumnCombo.setValue(state.trendColumn);
     else trendColumnCombo.disable();
   }
+
+  /* ===================== Global Year / Month date filter ===================== */
+  const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function populateDateFilter() {
+    if (!state.allRecords.length || !state.trendColumns.length) {
+      dateFilterBar.hidden = true;
+      state.dateFilterColumn = null;
+      state.dateFilterYear = '';
+      state.dateFilterMonth = '';
+      return;
+    }
+    dateFilterBar.hidden = false;
+    const prevCol = state.dateFilterColumn;
+    state.dateFilterColumn = state.trendColumns.includes(prevCol) ? prevCol : state.trendColumns[0];
+    dateFilterColumnSel.innerHTML = '';
+    for (const col of state.trendColumns) {
+      const opt = document.createElement('option');
+      opt.value = col;
+      opt.textContent = col;
+      dateFilterColumnSel.appendChild(opt);
+    }
+    dateFilterColumnSel.value = state.dateFilterColumn;
+    refreshDateFilterOptions();
+  }
+
+  function refreshDateFilterOptions() {
+    const col = state.dateFilterColumn;
+    const years = new Set();
+    const monthsByYear = new Map(); // '' (all) and String(year) -> Set<month 1..12>
+    monthsByYear.set('', new Set());
+    if (col) {
+      const mdOrder = detectSlashDateOrder(state.allRecords, col);
+      for (const rec of state.allRecords) {
+        const raw = getColumnValue(rec, col);
+        if (raw === null || raw === undefined || String(raw).trim() === '') continue;
+        const parsed = parseTrendValue(raw, mdOrder);
+        if (!parsed) continue;
+        const yKey = String(parsed.year);
+        years.add(parsed.year);
+        monthsByYear.get('').add(parsed.month);
+        if (!monthsByYear.has(yKey)) monthsByYear.set(yKey, new Set());
+        monthsByYear.get(yKey).add(parsed.month);
+      }
+    }
+    const sortedYears = [...years].sort((a, b) => a - b);
+    dateFilterYearSel.innerHTML = '<option value="">All years</option>';
+    for (const y of sortedYears) {
+      const opt = document.createElement('option');
+      opt.value = String(y);
+      opt.textContent = String(y);
+      dateFilterYearSel.appendChild(opt);
+    }
+    if (!sortedYears.map(String).includes(state.dateFilterYear)) state.dateFilterYear = '';
+    dateFilterYearSel.value = state.dateFilterYear;
+
+    const validMonths = [...(monthsByYear.get(state.dateFilterYear) || [])].sort((a, b) => a - b);
+    dateFilterMonthSel.innerHTML = '<option value="">All months</option>';
+    for (const m of validMonths) {
+      const opt = document.createElement('option');
+      opt.value = String(m);
+      opt.textContent = `${String(m).padStart(2, '0')} (${MONTH_LABELS[m - 1]})`;
+      dateFilterMonthSel.appendChild(opt);
+    }
+    if (!validMonths.map(String).includes(state.dateFilterMonth)) state.dateFilterMonth = '';
+    dateFilterMonthSel.value = state.dateFilterMonth;
+  }
+
+  function applyDateFilter({ renderAfter = true } = {}) {
+    const col = state.dateFilterColumn;
+    const wantYear = state.dateFilterYear ? Number(state.dateFilterYear) : null;
+    const wantMonth = state.dateFilterMonth ? Number(state.dateFilterMonth) : null;
+    const isFiltered = !!(col && (wantYear !== null || wantMonth !== null));
+
+    let active = state.allRecords;
+    if (isFiltered) {
+      const mdOrder = detectSlashDateOrder(state.allRecords, col);
+      active = state.allRecords.filter((rec) => {
+        const raw = getColumnValue(rec, col);
+        if (raw === null || raw === undefined || String(raw).trim() === '') return false;
+        const parsed = parseTrendValue(raw, mdOrder);
+        if (!parsed) return false;
+        if (wantYear !== null && parsed.year !== wantYear) return false;
+        if (wantMonth !== null && parsed.month !== wantMonth) return false;
+        return true;
+      });
+    }
+
+    state.records = active;
+    state.recordsById = new Map();
+    state.defectsByDie = new Map();
+    for (const rec of active) {
+      state.recordsById.set(rec.recId, rec);
+      const key = `${rec.dieX},${rec.dieY}`;
+      if (!state.defectsByDie.has(key)) state.defectsByDie.set(key, []);
+      state.defectsByDie.get(key).push(rec);
+    }
+
+    const total = state.allRecords.length;
+    dateFilterBar.classList.toggle('active', isFiltered);
+    dateFilterClearBtn.hidden = !isFiltered;
+    if (!dateFilterBar.hidden) {
+      dateFilterStatus.innerHTML = isFiltered
+        ? `Showing <strong>${active.length.toLocaleString()}</strong> of ${total.toLocaleString()} defects`
+        : `${total.toLocaleString()} defect${total === 1 ? '' : 's'} (all dates)`;
+    }
+
+    if (renderAfter) {
+      state.paretoPick = null;
+      state.zonePick = null;
+      state.histPick = null;
+      state.selectedDefects = new Set([...state.selectedDefects].filter((id) => state.recordsById.has(id)));
+      if (!state.selectedDefects.size) state.selectionAuto = false;
+      updateDieCardTitle();
+      if (!state.records.length) {
+        dieSvg.innerHTML = '';
+        dieDefectList.innerHTML = '';
+        dieEmptyState.textContent = 'No defects match the active Year/Month filter.';
+        dieEmptyState.hidden = false;
+      }
+      render();
+    }
+  }
+
+  dateFilterColumnSel.addEventListener('change', () => {
+    state.dateFilterColumn = dateFilterColumnSel.value || null;
+    refreshDateFilterOptions();
+    applyDateFilter();
+  });
+  dateFilterYearSel.addEventListener('change', () => {
+    state.dateFilterYear = dateFilterYearSel.value;
+    refreshDateFilterOptions();
+    applyDateFilter();
+  });
+  dateFilterMonthSel.addEventListener('change', () => {
+    state.dateFilterMonth = dateFilterMonthSel.value;
+    applyDateFilter();
+  });
+  dateFilterClearBtn.addEventListener('click', () => {
+    state.dateFilterYear = '';
+    state.dateFilterMonth = '';
+    refreshDateFilterOptions();
+    applyDateFilter();
+  });
 
   csvInput.addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
@@ -1329,9 +1511,10 @@ function cqcDefectMapApp() {
     }
 
     waferSvg.appendChild(group);
-    waferEmptyState.hidden = state.records.length > 0;
+    const hasFile = state.allRecords.length > 0;
+    waferEmptyState.hidden = hasFile;
 
-    statsPanel.hidden = state.records.length === 0;
+    statsPanel.hidden = !hasFile;
     statTotalDies.textContent = dies.length.toLocaleString();
     statUsableDies.textContent = usableDieCount.toLocaleString();
     statExcludedDies.textContent = (dies.length - usableDieCount).toLocaleString();
@@ -1851,11 +2034,11 @@ function cqcDefectMapApp() {
   // can never exceed the true die size -- a value larger than the current Die
   // Size setting proves that setting is too small.
   function computeMinDieSizeFromData() {
-    if (!state.records.length) return null;
+    if (!state.allRecords.length) return null;
     let maxX = 0;
     let maxY = 0;
     let sawGds = false;
-    for (const rec of state.records) {
+    for (const rec of state.allRecords) {
       if (rec.gdsXUm === null || rec.gdsYUm === null) continue; // no GDS location to measure
       sawGds = true;
       maxX = Math.max(maxX, Math.abs(rec.gdsXUm) / 1000);
@@ -1923,7 +2106,7 @@ function cqcDefectMapApp() {
     const ranks = new Map(); // groupLabel -> 0-based rank
     if (!state.paretoGroupColumn) return ranks;
     const totals = new Map();
-    for (const rec of state.records) {
+    for (const rec of state.allRecords) {
       const raw = getColumnValue(rec, state.paretoGroupColumn);
       const label = (raw === null || raw === undefined || String(raw).trim() === '') ? '(blank)' : String(raw);
       totals.set(label, (totals.get(label) || 0) + 1);
@@ -2747,7 +2930,7 @@ function cqcDefectMapApp() {
     }
     const totals = new Map();
     const dieZoneName = dieZoneInfo ? dieZoneInfo.dieZoneName : null;
-    for (const rec of state.records) {
+    for (const rec of state.allRecords) {
       const label = getHistGroupValue(rec, dieZoneName);
       totals.set(label, (totals.get(label) || 0) + 1);
     }
@@ -3180,17 +3363,42 @@ function cqcDefectMapApp() {
 
   // A bare 4-digit value in a "date" column is a fab work-week code (YYWW:
   // 2-digit year + 2-digit ISO week, e.g. "2405" = 2024, week 5) -- not a
-  // literal calendar year. JS's Date constructor would otherwise happily
-  // (and silently wrongly) parse "2405" as literally the year 2405, so this
-  // format is matched and handled before anything falls through to
-  // new Date().
+  // literal calendar year. Explicit work-week codes (WW2405, 2024-W05,
+  // 2024W05, 24W05) are also recognized below.
   const YYWW_RE = /^(\d{2})(\d{2})$/;
+  const EXPLICIT_WEEK_RE_1 = /^(?:WW|W)(\d{2})[-_/]?(\d{2})$/i;
+  const EXPLICIT_WEEK_RE_2 = /^(\d{2}|\d{4})[-_/\s]?(?:WW|W)(\d{1,2})$/i;
+  const EXCEL_SERIAL_RE = /^\d{5}(?:\.\d+)?$/;
+  const COMPACT_YMD_RE = /^(\d{4})(\d{2})(\d{2})$/;
+  const YMD_RE = /^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})$/;
+  const CJK_YMD_RE = /^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/;
+  const MDY_RE = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2}|\d{4})$/;
+  const EN_MDY_RE = /^(?:(?:mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat|sun)(?:day)?\.?\s*,?\s*)?([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,\s*|\s+)(\d{2}|\d{4})$/i;
+  const EN_DMY_RE = /^(?:(?:mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat|sun)(?:day)?\.?\s*,?\s*)?(\d{1,2})(?:st|nd|rd|th)?[\s\-/]+([a-z]{3,9})\.?[\s\-/,]+(\d{2}|\d{4})$/i;
+  const TIME_TAIL_RE = /(?:T|\s+)\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:AM|PM|Z|[+-]\d{2}:?\d{2}))?$/i;
+  const MONTH_NAMES = {
+    jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+    may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
+    sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+  };
+
+  function expandYear(yStr) {
+    const y = Number(yStr);
+    if (String(yStr).length === 2) return y < 70 ? 2000 + y : 1900 + y;
+    return y;
+  }
+
+  function makeCalendarTrendDate(year, month, day, sourceLabel) {
+    if (year < 1900 || year > 2199 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const local = new Date(year, month - 1, day);
+    if (local.getFullYear() !== year || local.getMonth() !== month - 1 || local.getDate() !== day) return null;
+    const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return { sortKey: local.getTime(), bucketKey: iso, isoLabel: iso, sourceLabel: sourceLabel || iso, year, month };
+  }
 
   // Monday of the given ISO-8601 week (week 1 is defined as the week
   // containing the year's first Thursday, equivalently the week containing
-  // Jan 4th) -- gives a real, correctly-orderable date for a YYWW code,
-  // reusing the same "collapse to one representative calendar date per
-  // bucket" approach already used for timestamped columns below.
+  // Jan 4th) -- gives a real, correctly-orderable date for a YYWW code.
   function isoWeekMonday(year, week) {
     const jan4 = new Date(year, 0, 4);
     const jan4WeekdayMon0 = (jan4.getDay() + 6) % 7; // Monday=0 ... Sunday=6
@@ -3198,28 +3406,104 @@ function cqcDefectMapApp() {
     return new Date(week1Monday.getFullYear(), week1Monday.getMonth(), week1Monday.getDate() + (week - 1) * 7);
   }
 
-  // Parses one raw cell value into a { sortKey, label } pair, or null if it
-  // isn't a recognizable date/work-week. sortKey is a real timestamp (so
-  // sorting is correct even if a column mixes formats); label is what's
-  // actually shown on the chart and used as the grouping bucket.
-  function parseTrendValue(raw) {
-    const trimmed = String(raw).trim();
-    const yyww = YYWW_RE.exec(trimmed);
-    if (yyww) {
-      const week = Number(yyww[2]);
-      if (week < 1 || week > 53) return null; // not a valid ISO week number
-      const year = 2000 + Number(yyww[1]);
-      const monday = isoWeekMonday(year, week);
-      return { sortKey: monday.getTime(), label: `${year}-W${yyww[2]}` };
+  function makeWeekTrendDate(year, week, sourceLabel) {
+    if (week < 1 || week > 53) return null;
+    const monday = isoWeekMonday(year, week);
+    const iso = `${year}-W${String(week).padStart(2, '0')}`;
+    return {
+      sortKey: monday.getTime(), bucketKey: iso, isoLabel: iso, sourceLabel: sourceLabel || iso,
+      year, month: monday.getMonth() + 1,
+    };
+  }
+
+  // Scans slash/dash numeric dates (A/B/YYYY) across the column so a DMY
+  // file (e.g. 15/04/2021 + 05/04/2021) parses every row consistently instead
+  // of flipping ambiguous rows to MDY.
+  function detectSlashDateOrder(records, col) {
+    let sawDmy = false;
+    let sawMdy = false;
+    for (const rec of records) {
+      const raw = getColumnValue(rec, col);
+      if (raw === null || raw === undefined) continue;
+      const dateOnly = String(raw).trim().replace(TIME_TAIL_RE, '').trim();
+      const m = MDY_RE.exec(dateOnly);
+      if (!m) continue;
+      const a = Number(m[1]);
+      const b = Number(m[2]);
+      if (a > 12 && b <= 12) sawDmy = true;
+      else if (b > 12 && a <= 12) sawMdy = true;
     }
+    return sawDmy && !sawMdy ? 'DMY' : 'MDY';
+  }
+
+  // Parses one raw cell value into { sortKey, bucketKey, isoLabel, sourceLabel },
+  // or null if unrecognizable. Handles YYWW / ISO work weeks, Excel serial
+  // dates, YYYYMMDD, YYYY-MM-DD / YYYY/M/D (without UTC timezone drift),
+  // CJK dates, English weekday/month names (e.g. "Friday, April 30,2021" or
+  // "30-Apr-2021"), and M/D/Y or D/M/Y.
+  function parseTrendValue(raw, mdOrder = 'MDY') {
+    if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+      return makeCalendarTrendDate(raw.getFullYear(), raw.getMonth() + 1, raw.getDate());
+    }
+    const trimmed = String(raw).trim();
+    if (!trimmed) return null;
+
+    const yyww = YYWW_RE.exec(trimmed);
+    if (yyww) return makeWeekTrendDate(2000 + Number(yyww[1]), Number(yyww[2]), trimmed);
+
+    const w1 = EXPLICIT_WEEK_RE_1.exec(trimmed);
+    if (w1) return makeWeekTrendDate(2000 + Number(w1[1]), Number(w1[2]), trimmed);
+
+    const w2 = EXPLICIT_WEEK_RE_2.exec(trimmed);
+    if (w2) return makeWeekTrendDate(expandYear(w2[1]), Number(w2[2]), trimmed);
+
+    if (EXCEL_SERIAL_RE.test(trimmed)) {
+      const serial = Number(trimmed);
+      if (serial >= 20000 && serial <= 80000) {
+        const utc = new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86400000);
+        return makeCalendarTrendDate(utc.getUTCFullYear(), utc.getUTCMonth() + 1, utc.getUTCDate());
+      }
+      return null;
+    }
+
+    const dateOnly = trimmed.replace(TIME_TAIL_RE, '').trim();
+
+    const compact = COMPACT_YMD_RE.exec(dateOnly);
+    if (compact) return makeCalendarTrendDate(Number(compact[1]), Number(compact[2]), Number(compact[3]), dateOnly);
+
+    const ymd = YMD_RE.exec(dateOnly);
+    if (ymd) return makeCalendarTrendDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]), dateOnly);
+
+    const cjk = CJK_YMD_RE.exec(dateOnly);
+    if (cjk) return makeCalendarTrendDate(Number(cjk[1]), Number(cjk[2]), Number(cjk[3]), dateOnly);
+
+    const enMdy = EN_MDY_RE.exec(dateOnly);
+    if (enMdy) {
+      const month = MONTH_NAMES[enMdy[1].toLowerCase()];
+      if (month) return makeCalendarTrendDate(expandYear(enMdy[3]), month, Number(enMdy[2]), dateOnly);
+    }
+
+    const enDmy = EN_DMY_RE.exec(dateOnly);
+    if (enDmy) {
+      const month = MONTH_NAMES[enDmy[2].toLowerCase()];
+      if (month) return makeCalendarTrendDate(expandYear(enDmy[3]), month, Number(enDmy[1]), dateOnly);
+    }
+
+    const mdy = MDY_RE.exec(dateOnly);
+    if (mdy) {
+      const a = Number(mdy[1]);
+      const b = Number(mdy[2]);
+      const year = expandYear(mdy[3]);
+      const useDmy = (a > 12 && b <= 12) || (mdOrder === 'DMY' && !(b > 12 && a <= 12));
+      return makeCalendarTrendDate(year, useDmy ? b : a, useDmy ? a : b, dateOnly);
+    }
+
+    // Fallback for uncommon valid JS date strings, but reject pure numbers so
+    // arbitrary IDs/serials aren't silently interpreted as calendar years.
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
     const d = new Date(trimmed);
     if (Number.isNaN(d.getTime())) return null;
-    // Collapsed to calendar date (year-month-day, local time) -- a column
-    // with a time-of-day component would otherwise produce a near-unique
-    // bucket per row instead of a usable daily trend.
-    const local = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    const label = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')}`;
-    return { sortKey: local.getTime(), label };
+    return makeCalendarTrendDate(d.getFullYear(), d.getMonth() + 1, d.getDate(), dateOnly);
   }
 
   // Groups records by the selected date-like column's parsed value and
@@ -3227,22 +3511,37 @@ function cqcDefectMapApp() {
   // excluded (a trend line has no sensible place to put them), and buckets
   // are sorted chronologically by their real timestamp, not by label text.
   function computeTrendData() {
-    const groups = new Map(); // label -> { count, sortKey }
+    const records = getChartRecords();
+    const mdOrder = detectSlashDateOrder(state.allRecords, state.trendColumn);
+    const groups = new Map(); // bucketKey -> { count, sortKey, isoLabel, sourceLabel }
     let excluded = 0;
-    for (const rec of getChartRecords()) {
+    for (const rec of records) {
       const raw = getColumnValue(rec, state.trendColumn);
       if (raw === null || raw === undefined || String(raw).trim() === '') { excluded++; continue; }
-      const parsed = parseTrendValue(raw);
+      const parsed = parseTrendValue(raw, mdOrder);
       if (!parsed) { excluded++; continue; }
-      const g = groups.get(parsed.label);
+      const g = groups.get(parsed.bucketKey);
       if (g) g.count++;
-      else groups.set(parsed.label, { count: 1, sortKey: parsed.sortKey });
+      else groups.set(parsed.bucketKey, {
+        count: 1, sortKey: parsed.sortKey, isoLabel: parsed.isoLabel, sourceLabel: parsed.sourceLabel,
+      });
     }
-    const data = [...groups.entries()]
-      .sort((a, b) => a[1].sortKey - b[1].sortKey)
-      .map(([date, g]) => ({ date, count: g.count }));
+    const useIso = state.trendDateFormat === 'iso';
+    const data = [...groups.values()]
+      .sort((a, b) => a.sortKey - b.sortKey)
+      .map((g) => ({
+        date: useIso ? g.isoLabel : g.sourceLabel,
+        isoLabel: g.isoLabel,
+        sourceLabel: g.sourceLabel,
+        count: g.count,
+      }));
     return { data, excluded };
   }
+
+  trendDateFormatSel.addEventListener('change', () => {
+    state.trendDateFormat = trendDateFormatSel.value === 'iso' ? 'iso' : 'source';
+    renderTrend();
+  });
 
   function renderTrend() {
     trendSvg.innerHTML = '';
@@ -3264,13 +3563,33 @@ function cqcDefectMapApp() {
     }
     trendEmptyState.hidden = true;
 
-    const x0 = TREND_MARGIN.left;
+    const n = data.length;
+    // Only label every Nth point when there are many, to keep the axis
+    // readable -- but every point is still plotted and hoverable.
+    const labelStride = Math.max(1, Math.ceil(n / TREND_MAX_LABELS));
+    const displayLabel = (s) => (s.length > 26 ? `${s.slice(0, 24)}…` : s);
+    let maxLabelLen = 0;
+    let firstLabelLen = 0;
+    data.forEach((entry, i) => {
+      if (i % labelStride === 0 || i === n - 1) {
+        const len = displayLabel(entry.date).length;
+        if (len > maxLabelLen) maxLabelLen = len;
+        if (i === 0) firstLabelLen = len;
+      }
+    });
+    // Adapt left/bottom margins for longer file-format dates (such as
+    // "Friday, April 30,2021") so rotated -40° labels aren't clipped.
+    const bottomMargin = Math.min(130, Math.max(TREND_MARGIN.bottom, Math.round(maxLabelLen * 3.9) + 24));
+    const leftMargin = n > 1
+      ? Math.max(TREND_MARGIN.left, Math.min(125, Math.round(firstLabelLen * 4.4) + 12))
+      : TREND_MARGIN.left;
+
+    const x0 = leftMargin;
     const x1 = TREND_VIEWBOX_W - TREND_MARGIN.right;
     const y0 = TREND_MARGIN.top;
-    const y1 = TREND_VIEWBOX_H - TREND_MARGIN.bottom;
+    const y1 = TREND_VIEWBOX_H - bottomMargin;
     const plotW = x1 - x0;
     const plotH = y1 - y0;
-    const n = data.length;
     const bandW = n > 1 ? plotW / (n - 1) : 0;
 
     const rawMax = data.reduce((m, e) => Math.max(m, e.count), 0) || 1;
@@ -3290,10 +3609,6 @@ function cqcDefectMapApp() {
     frag.appendChild(svgEl('line', { class: 'tick-mark', x1: x0, y1: y0, x2: x0, y2: y1 }));
     frag.appendChild(svgEl('line', { class: 'tick-mark', x1: x0, y1: y1, x2: x1, y2: y1 }));
 
-    // Only label every Nth point when there are many, to keep the axis
-    // readable -- but every point is still plotted and hoverable.
-    const labelStride = Math.max(1, Math.ceil(n / TREND_MAX_LABELS));
-
     const points = data.map((entry, i) => {
       const cx = n > 1 ? x0 + bandW * i : (x0 + x1) / 2;
       const cy = y1 - (entry.count / yMax) * plotH;
@@ -3307,7 +3622,8 @@ function cqcDefectMapApp() {
     frag.appendChild(polyline);
 
     points.forEach((p, i) => {
-      const tip = `${p.date}\nCount: ${p.count}`;
+      const header = p.sourceLabel !== p.isoLabel ? `${p.sourceLabel} (${p.isoLabel})` : p.isoLabel;
+      const tip = `${header}\nCount: ${p.count}`;
       const dot = svgEl('circle', { class: 'trend-point', cx: p.cx, cy: p.cy, r: 3, fill: 'var(--accent)' });
       dot.addEventListener('mouseenter', (e) => showTooltip(e.clientX, e.clientY, tip));
       dot.addEventListener('mousemove', (e) => showTooltip(e.clientX, e.clientY, tip));
@@ -3319,7 +3635,7 @@ function cqcDefectMapApp() {
           class: 'axis-label tick-label', x: p.cx, y: y1 + 14, 'text-anchor': 'end',
           transform: `rotate(-40 ${p.cx} ${y1 + 14})`,
         });
-        xLabel.textContent = p.date;
+        xLabel.textContent = displayLabel(p.date);
         xLabel.addEventListener('mouseenter', (e) => showTooltip(e.clientX, e.clientY, tip));
         xLabel.addEventListener('mousemove', (e) => showTooltip(e.clientX, e.clientY, tip));
         xLabel.addEventListener('mouseleave', hideTooltip);
@@ -3783,7 +4099,7 @@ function cqcDefectMapApp() {
   const SNAPSHOT_INPUT_IDS = [
     'waferSize', 'dieSizeX', 'dieSizeY', 'scribeLane', 'edgeExclusion', 'centerOffsetX', 'centerOffsetY',
     'notchDir', 'gdsOffsetX', 'gdsOffsetY', 'dieRotation', 'gridLineColor',
-    'zoneScheme', 'zoneRings', 'zoneSectors', 'zoneRankBy', 'histSort',
+    'zoneScheme', 'zoneRings', 'zoneSectors', 'zoneRankBy', 'histSort', 'trendDateFormat',
   ];
   const SNAPSHOT_TAG = ' · offline snapshot saved ';
 
@@ -3818,6 +4134,10 @@ function cqcDefectMapApp() {
         histColumn: state.histColumn,
         histGroupColumn: state.histGroupColumn,
         trendColumn: state.trendColumn,
+        dateFilterColumn: state.dateFilterColumn,
+        dateFilterYear: state.dateFilterYear,
+        dateFilterMonth: state.dateFilterMonth,
+        sidebarCollapsed: state.sidebarCollapsed,
         selection: keepSelection ? [...state.selectedDefects] : [],
         paretoPick: keepSelection && state.paretoPick
           ? { base: state.paretoPick.base ? [...state.paretoPick.base] : null, labels: [...state.paretoPick.labels] } : null,
@@ -3900,6 +4220,8 @@ function cqcDefectMapApp() {
     state.zoneSectors = Number(zoneSectorsSel.value);
     state.zoneRankBy = zoneRankBySel.value;
     state.histSort = histSortSel.value === 'count' ? 'count' : 'value';
+    state.trendDateFormat = trendDateFormatSel.value === 'iso' ? 'iso' : 'source';
+    if (s.sidebarCollapsed) setSidebarCollapsed(true);
     state.dieImage = s.dieImage && s.dieImage.src ? s.dieImage : null;
     syncDieImageControls();
     state.gdsCalibratedCenterXUm = s.gdsCalibratedCenterXUm ?? null;
@@ -3911,6 +4233,9 @@ function cqcDefectMapApp() {
     state.histColumn = s.histColumn || null;
     state.histGroupColumn = s.histGroupColumn || '';
     state.trendColumn = s.trendColumn || null;
+    state.dateFilterColumn = s.dateFilterColumn || null;
+    state.dateFilterYear = s.dateFilterYear ? String(s.dateFilterYear) : '';
+    state.dateFilterMonth = s.dateFilterMonth ? String(s.dateFilterMonth) : '';
     if (s.theme === 'dark' || s.theme === 'light') applyTheme(s.theme);
 
     const headers = embed.data.headers;

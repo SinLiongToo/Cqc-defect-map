@@ -151,9 +151,11 @@ body {
   transition: border-color 0.2s ease, transform 0.15s ease;
 }
 .icon-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
-.mobile-only { display: none; }
+.sidebar-toggle-btn[aria-expanded="false"] { color: var(--text-muted); }
 
 .layout { flex: 1; display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 20px; padding: 20px 24px; align-items: start; }
+.layout.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+.layout.sidebar-collapsed .sidebar { display: none; }
 
 /* ===================== Sidebar ===================== */
 .sidebar { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 78px; min-width: 0; }
@@ -218,7 +220,21 @@ code { font-family: var(--font-mono); }
 .content { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 @media (min-width: 1200px) {
   .content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .date-filter-bar { grid-column: 1 / -1; }
 }
+.date-filter-bar {
+  display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap;
+  background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 10px 16px; min-width: 0;
+}
+.date-filter-bar.active { border-color: var(--accent); }
+.date-filter-title {
+  font-size: 12px; text-transform: uppercase; letter-spacing: 1.1px;
+  color: var(--accent); font-weight: 600; margin-right: 4px;
+}
+.date-filter-status { margin-left: auto; font-family: var(--font-mono); }
+.date-filter-status strong { color: var(--accent); }
+.date-filter-clear { padding: 4px 10px; font-size: 12px; }
 .stage-card {
   background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow); padding: 18px; min-width: 0;
@@ -473,7 +489,7 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
 
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; }
-  .mobile-only { display: flex; }
+  .layout.sidebar-collapsed .sidebar { display: flex; }
   .sidebar {
     position: fixed; top: 0; left: 0; height: 100vh; width: 280px; z-index: 40;
     transform: translateX(-100%); transition: transform 0.25s ease; overflow-y: auto;
@@ -500,6 +516,9 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
 <div class="app-shell">
   <header class="topbar">
     <div class="brand">
+      <button type="button" id="sidebarToggle" class="icon-btn sidebar-toggle-btn" title="Hide sidebar" aria-label="Hide or show left sidebar" aria-expanded="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 2v12h5V6H4Zm7 0v12h9V6h-9Z"/></svg>
+      </button>
       <span class="brand-mark" aria-hidden="true"></span>
       <div class="brand-text">
         <h1>CQC Defect Map</h1>
@@ -507,9 +526,6 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
       </div>
     </div>
     <div class="topbar-actions">
-      <button id="sidebarToggle" class="icon-btn mobile-only" aria-label="Toggle controls" aria-expanded="false">
-        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
-      </button>
       <button id="helpBtn" class="icon-btn" aria-label="Help / user guide">
         <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm.1 15a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2ZM12 6.5c1.93 0 3.5 1.35 3.5 3.1 0 1.3-.78 2.02-1.5 2.6-.7.56-1.1.92-1.1 1.65v.25h-1.8v-.35c0-1.25.72-1.85 1.45-2.42.63-.5 1.05-.87 1.05-1.53 0-.85-.84-1.5-1.6-1.5-.9 0-1.6.6-1.7 1.55l-1.86-.2C8.62 8 10.03 6.5 12 6.5Z"/></svg>
       </button>
@@ -520,7 +536,7 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
     </div>
   </header>
 
-  <div class="layout">
+  <div class="layout" id="appLayout">
     <aside class="sidebar" id="sidebar">
       <section class="panel">
         <div class="label-with-btn panel-title-row">
@@ -646,6 +662,28 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
     <main class="content">
+      <section class="date-filter-bar" id="dateFilterBar" aria-label="Filter defects by year and month" hidden>
+        <span class="date-filter-title">Date Filter</span>
+        <label class="gds-calibration">
+          <span class="muted small">Column</span>
+          <select id="dateFilterColumn" class="calib-input calib-select" aria-label="Date filter column"></select>
+        </label>
+        <label class="gds-calibration">
+          <span class="muted small">Year</span>
+          <select id="dateFilterYear" class="calib-input calib-select" aria-label="Filter by year">
+            <option value="">All years</option>
+          </select>
+        </label>
+        <label class="gds-calibration">
+          <span class="muted small">Month</span>
+          <select id="dateFilterMonth" class="calib-input calib-select" aria-label="Filter by month">
+            <option value="">All months</option>
+          </select>
+        </label>
+        <span class="muted small date-filter-status" id="dateFilterStatus"></span>
+        <button type="button" class="text-btn date-filter-clear" id="dateFilterClearBtn" hidden>Reset</button>
+      </section>
+
       <section class="stage-card" id="waferCard">
         <div class="stage-header">
           <h2>Wafer Map</h2>
@@ -892,6 +930,13 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
               <div class="combo-list" id="trendColumnList" hidden role="listbox"></div>
             </span>
           </label>
+          <label class="gds-calibration">
+            <span class="muted small">X-axis</span>
+            <select id="trendDateFormat" class="calib-input calib-select" aria-label="Trend X-axis date format">
+              <option value="source" selected>File format</option>
+              <option value="iso">YYYY-MM-DD</option>
+            </select>
+          </label>
           <button type="button" class="icon-btn small-icon-btn" id="trendFullViewBtn" title="Full view" aria-label="Open Trend chart in full view">
             <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm16 0h-2v4h-4v2h6v-6Z"/></svg>
           </button>
@@ -933,7 +978,8 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
         <ol class="small guide-list">
           <li>Upload a defect file (CSV, TSV, or XLSX) at the top of the sidebar — or click the flask icon next to <strong>Defect File</strong> to load mock sample data (an edge-ring cluster, a scratch, an in-die hotspot, and YYWW work weeks) and try every view without a file. The export icon (arrow out of a tray) beside it exports the loaded data as a CSV you can share; it re-loads cleanly here.</li>
           <li><strong>Share offline:</strong> the <strong>&lt;/&gt; file icon</strong> next to <strong>Defect File</strong> saves the whole viewer — with the loaded data, Wafer Setup, chart/zone choices, theme and current selection — as <em>one</em> <code>.html</code> file. Send it to anyone: they just double-click it, no install and no internet needed, and every map and chart stays interactive. (Loading a <em>different</em> file inside a saved snapshot needs internet once, for the CSV/XLSX parser.)</li>
-          <li>Set <strong>Wafer Size</strong>, <strong>Die Size</strong>, and <strong>Notch Direction</strong> to match your data — before or after uploading, both work.</li>
+          <li>Set <strong>Wafer Size</strong>, <strong>Die Size</strong>, and <strong>Notch Direction</strong> to match your data — before or after uploading, both work. Click the <strong>sidebar icon</strong> at the top-left of the header at any time to hide or show the left sidebar and expand the charts to full width.</li>
+          <li><strong>Date Filter (Year / Month):</strong> when the loaded file has any date column, a compact <strong>Date Filter</strong> bar appears above the maps — pick a date column, <strong>Year</strong>, and/or <strong>Month</strong> to filter every view at once (Wafer Map, Die Defect Map, Summary, Zonal Analysis, Histogram, Pareto, and Trend), with a <strong>Reset</strong> button to return to all dates.</li>
           <li>Hover a die on the wafer map for its coordinate. Clicking a wafer die highlights its <em>entire</em> set of defects; clicking a dot on the die defect map highlights just that <em>one</em> defect. Ctrl/Cmd/Shift-click, or -drag a box, on either map to add more to the selection; click empty space to clear it.</li>
           <li><strong>Die layout background:</strong> on the Die Defect Map, click <strong>Background image</strong> (or drop an image on the map) to put a die layout / GDS screenshot behind the defect dots. It is placed in GDS coordinates automatically: plain-colored margins around the die are detected and trimmed (<strong>Auto-trim margins</strong>), and the remaining content is fitted exactly onto the die outline, so GDS-X/Y = 0 is the image's lower-left corner and Die Size its upper-right. If the image covers a different area, type its edges in <strong>Image X / Image Y</strong> (µm); <strong>Fit to die</strong> re-links it to Die Size. A warning (with a one-click button to match Die Size to the image's shape) appears if the image would be stretched. It rotates and mirrors with the map and is kept in saved offline HTML files.</li>
           <li>Use <strong>Rotation</strong> (0°/90°/180°/270°) and <strong>Mirror</strong> (<strong>H</strong> horizontal / <strong>V</strong> vertical) on the Die Defect Map to match a die's physical or backside orientation, and use <strong>Wafer Center</strong> / <strong>GDS Origin Offset</strong> (with their auto-calibrate icons) if the map doesn't line up with your data.</li>
@@ -942,7 +988,7 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
           <li>The <strong>Zonal Analysis</strong> card splits the wafer into equal-area <strong>radial rings</strong> (Center → Edge), <strong>angular sectors</strong> (quadrants or octants, named as the wafer map is drawn), or both, and ranks the zones by CQC die rate (% of the zone's dies with at least one defect), defects per 100 dies, CQC count, or defect count. The summary line names the most severe zone, how many times the wafer average it is, a z-score against the rest of the wafer (|z| ≥ 2 is unlikely to be chance), and the zone's top value in the current Pareto column. Click a zone or its row to select its defects so the maps, Histogram, Pareto and Trend show just that zone; it also follows a selection made elsewhere (e.g. click a Histogram or Pareto bar to see which zone that slice concentrates in).</li>
           <li>The <strong>Histogram</strong> beside Zonal Analysis plots defect counts per value of any loaded <strong>Column</strong>, optionally split side-by-side by a <strong>Group by</strong> column or by <strong>(Wafer zone)</strong> (synced with Zonal Analysis), sorted naturally by <strong>Value</strong> or by total <strong>Count</strong>. Like Pareto, it supports two-way cross-filtering: click an individual grouped bar (or a group chip in the list) to highlight that exact column + group slice on both maps and in Zonal Analysis, or click a category label / legend item to select a whole column value or group (Ctrl/Shift-click to add more).</li>
           <li>The <strong>Pareto Chart</strong> below counts how often each value of any column occurs (pick it from the <strong>Column</strong> dropdown) — sorted most to least common, with a cumulative-% line and an 80% "vital few" cutoff. It follows the selection on the two maps: Ctrl/Shift-drag a box around a cluster on the die defect map (or select dies on the wafer map) and the Pareto shows just those defects, with a "Showing N selected defects of M" line and a <strong>Show all</strong> button above it. With nothing selected it covers every loaded defect (the die auto-highlighted when a file loads doesn't count). It also works in reverse: click a Pareto bar or row to highlight that category's defects on the wafer map and die defect map (Ctrl/Shift-click to pick several bars, click again to un-pick); the Pareto keeps showing the same breakdown with the picked bars outlined, and <strong>Clear pick</strong> returns to the previous selection. Optionally pick a second column with <strong>Group by</strong> to split each bar into a color-coded breakdown (up to 8 named values plus a shared "Other"); a legend and the per-bar list both spell out the exact numbers, so color is never the only way to read it.</li>
-          <li>The <strong>Trend Chart</strong> beside it counts defect rows per date, for any column whose name contains "date" — pick it from the <strong>Date column</strong> dropdown. A bare 4-digit value is read as a <code>YYWW</code> work-week code (e.g. <code>2405</code> = 2024, week 5); anything else is parsed as a normal date and collapsed to its calendar day. Like the Pareto, it follows a selection you make on the maps — or on the Pareto: click a Pareto bar to see that category's trend. Only dates/weeks that actually appear in the file are plotted (gaps aren't filled in as zero); rows with a blank or unparseable value are excluded and noted below the chart.</li>
+          <li>The <strong>Trend Chart</strong> beside it counts defect rows per date, for any column whose name contains "date" — pick it from the <strong>Date column</strong> dropdown. Recognizes <code>YYWW</code> / ISO work-week codes (e.g. <code>2405</code>, <code>2024-W05</code>), Excel date cells &amp; serial numbers, <code>YYYY-MM-DD</code> / <code>YYYYMMDD</code> / <code>YYYY/M/D</code>, CJK dates, and English weekday/month formats (e.g. <code>Friday, April 30,2021</code>, <code>30-Apr-2021</code>), sorting chronologically while keeping the file's own date format on the X-axis by default (switchable to compact <code>YYYY-MM-DD</code> via <strong>X-axis</strong>). Like the Pareto, it follows a selection you make on the maps, Zonal Analysis, Histogram, or Pareto. Only dates/weeks that actually appear in the file are plotted (gaps aren't filled in as zero); rows with a blank or unparseable value are excluded and noted below the chart.</li>
         </ol>
 
         <h3>File format</h3>
@@ -995,7 +1041,7 @@ input.combo-input:disabled { cursor: not-allowed; opacity: 0.6; }
   <footer class="app-footer">
     <span class="muted small">Runs entirely in your browser — no data leaves your machine.</span>
     <span class="muted small app-credit">Created by Masa Tu, 2026.1.15</span>
-    <span class="muted small" id="appVersionInfo">Version v1.7.0 · Updated 2026-12-14 10:09 (UTC+8)</span>
+    <span class="muted small" id="appVersionInfo">Version v1.8.0 · Updated 2026-12-14 14:00 (UTC+8)</span>
   </footer>
 </div>
 

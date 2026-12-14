@@ -237,26 +237,42 @@ Everything runs in the browser — the file never leaves your machine.
 - **Trend chart**: sits beside the Pareto chart, counting defect rows per
   date. The **Date column** dropdown only offers columns whose header
   contains "date" (case-insensitive) — if none exist, it's disabled with an
-  explanatory message instead of guessing. Two value formats are
-  recognized: a bare 4-digit **work-week code** (`YYWW` — 2-digit year +
-  2-digit ISO week, e.g. `2405` = 2024, week 5, a common fab lot/date-code
-  convention), matched and handled *before* anything else, since
-  JavaScript's generic date parser would otherwise silently misread it as
-  the literal (nonsensical) calendar year 2405; and anything else parseable
-  by `new Date(...)`, grouped down to its calendar date (year-month-day) so
-  a column with a time-of-day component doesn't produce a near-unique
-  bucket per row. Rows with a blank, invalid-week (`WW` outside 1–53), or
-  otherwise unparseable value are excluded from the line (with a count of
-  how many, below the chart) rather than breaking the timeline. Points are
-  plotted in true chronological order (by real timestamp, not label text —
-  so e.g. work-week `2352` correctly sorts before `2401`) but only for
-  dates/weeks that actually appear in the data — gaps are **not** filled in
-  as zero, since the column's real granularity (daily, weekly, per-lot...)
-  isn't known. Beyond 12 points, most x-axis text labels are thinned out to
-  stay legible; every point is still plotted and shows its exact date/count
-  on hover.
+  explanatory message instead of guessing. Recognizes **work-week codes**
+  (`YYWW` like `2405`, plus `WW2405` / `2024-W05` / `2024W05`), **Excel
+  date-formatted cells** (preserving the workbook's formatted display text
+  instead of raw serial numbers) and raw Excel serial numbers (`20000–80000`),
+  `YYYY-MM-DD` / `YYYY/M/D` / `YYYYMMDD`, CJK `YYYY年M月D日`, `M/D/Y` /
+  `D/M/Y` (auto-disambiguated across the column), and English weekday/month
+  names (such as `Friday, April 30,2021` or `30-Apr-2021`), grouping down
+  to the calendar day without UTC timezone drift. By default the **X-axis**
+  displays dates in the **File format** (adapting margins automatically so
+  longer labels aren't clipped, with both original and ISO dates in hover
+  tooltips), and can be switched to compact **YYYY-MM-DD** via the
+  **X-axis** dropdown. Rows with a blank, invalid-week (`WW` outside 1–53),
+  or otherwise unparseable value are excluded from the line (with a count
+  of how many, below the chart) rather than breaking the timeline. Points
+  are plotted in true chronological order (by real timestamp, not label
+  text — so e.g. work-week `2352` correctly sorts before `2401`) but only
+  for dates/weeks that actually appear in the data — gaps are **not**
+  filled in as zero. Beyond 12 points, most x-axis text labels are thinned
+  out to stay legible; every point is still plotted and shows its exact
+  date/count on hover.
+- **Year / Month date filter**: whenever a loaded file has one or more
+  date columns, a compact **Date Filter** bar sits at the top of the main
+  area (staying accessible even with the sidebar hidden). Pick the date
+  **Column**, **Year**, and/or **Month** (automatically narrowed to years
+  and months present in the data, using the same multi-format date parser
+  as the Trend chart) to filter *all* views at once — Wafer Map, Die
+  Defect Map, Summary stats, Zonal Analysis, Histogram, Pareto, and Trend —
+  while keeping Die Size suggestions and categorical group colors stable;
+  click **Reset** to return to all dates. Preserved in offline HTML
+  snapshots.
+- **One-click sidebar toggle**: a sidebar button at the top-left of the
+  header collapses/expands the left sidebar on desktop in one click so the
+  maps and charts fill the full window width (and opens the slide-out
+  drawer on mobile). Preserved in offline HTML snapshots.
 - **Full view**: every plot — wafer map, die defect map, zonal analysis,
-  Pareto chart, and Trend chart — has its own icon in its header that opens it in a large
+  histogram, Pareto chart, and Trend chart — has its own icon in its header that opens it in a large
   shared modal (the same live SVG/list elements are reparented in and back
   out on close, not cloned, so no data, state, or interactivity is ever
   lost). Still scoped/filtered exactly the same as inline; just bigger.
